@@ -123,7 +123,7 @@ const G = (() => {
     const atlas = M.atlas(), mk = () => new T.MeshPhongMaterial({ vertexColors: true, map: atlas, shininess: 28, specular: 0x2a2a2a });
     itemMat = mk(); decorMat = mk(); decorMat.shininess = 8; decorMat.specular.set(0x111111);
     rarMats = D.RAR.map((r, i) => { const m = mk(); m.color.setRGB(...r.color); if (i) { m.shininess = 90; m.specular.set(i == 1 ? 0xffe9a0 : 0xd0a0ff); } return m; });
-    buildSky(); buildTerrain(); buildLighthouse(); buildDecor(); buildItems(); buildSpecials(); buildPosts(); buildFx(); buildHands(); buildTop(); buildTornado(); for (let i = 0; i + 1 < S.belt.length; i++) addSeg(i);
+    buildSky(); buildTerrain(); buildLighthouse(); buildDecor(); buildItems(); buildSpecials(); buildPosts(); buildFx(); buildHands(); buildTop(); buildTornado(); beltInit();
     wallR = C.lit; syncCrabs();
     P.yaw = Math.atan2(-(HP.x - P.x), -(HP.z - P.z)) - .5;
     resize(); window.addEventListener('resize', resize);
@@ -187,7 +187,7 @@ const G = (() => {
     x.fillStyle = gr; x.fillRect(0, 0, 4, 128);
     wall = new T.Mesh(new T.CylinderGeometry(1, 1, 30, 56, 1, true), new T.MeshBasicMaterial({
       color: 0x2b3f52, transparent: true, opacity: .93, map: new T.CanvasTexture(cvs), side: T.DoubleSide, depthWrite: false, fog: false }));
-    wall.position.y = 9; wall.renderOrder = 5; scene.add(wall);
+    wall.scale.y = .2; wall.position.y = 0; wall.material.opacity = .28; wall.material.blending = T.AdditiveBlending; wall.renderOrder = 5; scene.add(wall);   // теперь это не стена, а светящаяся граница света маяка
   }
 
   // ---------- маяк и горн ----------
@@ -511,7 +511,7 @@ const G = (() => {
 
   // ---------- верх маяка: галерея с приборами ----------
   const gadgets = [], boards = [];
-  function goTop() { S.st.climbed = 1; P.top = true; P.x = 0; P.z = 3.2; P.yaw = Math.PI; P.pitch = -.05; boardT = 0; A.play('art'); UI.banner('Фонарная галерея', 'Осмотрись. На стене — журнал, пульт фонаря, телефон и радио'); }
+  function goTop() { if (P.cap || P.fly) return; S.st.climbed = 1; P.top = true; P.x = 0; P.z = 3.2; P.yaw = Math.PI; P.pitch = -.05; boardT = 0; A.play('art'); UI.banner('Фонарная галерея', 'Осмотрись. На стене — журнал, пульт фонаря, телефон и радио'); }
   function goDown() { P.top = false; P.x = 0; P.z = 6.2; P.yaw = Math.PI; P.y = HP.y; A.play('thud'); }
   function buildTop() {
     const Y = 23.15, R = 1.74, at = (th, y, r) => [Math.sin(th) * (r || R), y, Math.cos(th) * (r || R)];
@@ -558,7 +558,7 @@ const G = (() => {
   function drawBoards() {
     const f = D.fmt, q = D.QUESTS, lines = [
       [['Свет сейчас', f(S.light) + ' ✦'], ['Всего добыто', f(S.total) + ' ✦'], ['Сожжено находок', S.st.burned], ['Маяк', S.lh + ' / 8'],
-        ['Артефакты', S.arts.length + ' / ' + D.ARTS.length], ['Письма', S.letters.length + ' / ' + D.LETTERS.length], ['Крабы · лента', S.up.crab + ' · ' + beltSegs() * 10 + ' м'],
+        ['Артефакты', S.arts.length + ' / ' + D.ARTS.length], ['Письма', S.letters.length + ' / ' + D.LETTERS.length], ['Крабы · секций ленты', S.up.crab + ' · ' + beltSegs()],
         ['На дне', Math.floor(S.st.time / 60) + ' мин']],
       [[q[S.quest] ? '▶ ' + q[S.quest][0] : 'Все задания выполнены', ''], [q[S.quest + 1] ? '· ' + q[S.quest + 1][0] : '', ''], [q[S.quest + 2] ? '· ' + q[S.quest + 2][0] : '', ''],
         ['Дальние горны', S.posts.length + ' / 3'], ['Сытость', Math.round(S.hunger) + '%  припасы ' + S.food], ['Аптечка', S.meds + ' шт.'],
@@ -594,23 +594,42 @@ const G = (() => {
   }
   function startTornado(near) {
     if (tor.on) return;
-    if (near == null) near = S.lh >= 1 && Math.random() < .5;
+    if (near == null) near = !P.top && Math.random() < .6;
     let tx, tz, dir = Math.random() * 6.283, sp;
     if (near) {
       const a = Math.random() * 6.283, d = 9 + Math.random() * 14; tx = (P.top ? 0 : P.x) + Math.cos(a) * d; tz = (P.top ? 14 : P.z) + Math.sin(a) * d;
-      const r = Math.hypot(tx, tz) || 1, k = clamp(r, 22, Math.max(23, C.lit - 3)) / r; tx *= k; tz *= k; sp = 8; tor.dur = 21;
-    } else { const a = Math.random() * 6.283, r = Math.min(235, C.lit + 38 + Math.random() * 30); tx = Math.cos(a) * r; tz = Math.sin(a) * r; dir = a + Math.PI / 2; sp = 7; tor.dur = 27; }
+      const r = Math.hypot(tx, tz) || 1, k = clamp(r, 22, D.WORLD_R - 6) / r; tx *= k; tz *= k; sp = 6.2; tor.dur = 30;
+    } else { const a = Math.random() * 6.283, r = 175 + Math.random() * 50; tx = Math.cos(a) * r; tz = Math.sin(a) * r; dir = a + Math.PI / 2; sp = 7; tor.dur = 27; }
     tor.vx = Math.cos(dir) * sp; tor.vz = Math.sin(dir) * sp; tor.x = tx - tor.vx * tor.dur / 2; tor.z = tz - tor.vz * tor.dur / 2;
     tor.on = true; tor.near = near; tor.t = 0; tor.grabT = 0; tor.warned = false; torG.visible = true;
     const light = Object.keys(D.ITEMS).filter(t => D.ITEMS[t].w <= 9 && t !== 'heart');
     for (let i = 0; i < 26; i++) tor.orb.push(orbiter({ t: light[Math.random() * light.length | 0], rar: 0, zone: 0 }, true));
-    UI.banner('Торнадо!', near ? 'Идёт прямо сюда — находки поднимет и разбросает' : 'Проходит вдалеке. Можно просто смотреть');
+    UI.banner('Торнадо!', near ? 'Идёт за тобой! Беги в сторону или прячься на маяке' : 'Проходит вдалеке. Можно просто смотреть');
     A.play('level');
   }
   function torRelease(o, cx, cz) {
     const p = o.m.position, dx = p.x - cx, dz = p.z - cz, L = Math.hypot(dx, dz) || 1, sp = 7 + Math.random() * 9, out = 4 + Math.random() * 7;
     scene.remove(o.m);
     if (!o.fake) launch(o.info, p.x, p.y, p.z, 'hand', new V3(-dz / L * sp + dx / L * out, 2 + Math.random() * 4, dx / L * sp + dz / L * out));
+  }
+  function torCapture() {
+    P.cap = { ang: Math.atan2(P.z - tor.z, P.x - tor.x), h: 1 }; if (beltMode) beltStop();
+    const drop = P.bag.splice(0); if (P.held) { drop.push(P.held); P.held = null; showHeld(); }          // мешок и руки вытряхивает
+    drop.forEach(info => launch(info, P.x, P.y + 2, P.z, 'hand', new V3((Math.random() - .5) * 16, 6 + Math.random() * 6, (Math.random() - .5) * 16)));
+    A.play('no'); UI.banner('Тебя затянуло в торнадо!', drop.length ? 'Мешок вытряхнуло — находки разлетелись' : 'Держись…');
+  }
+  function torThrow() {
+    const a = Math.random() * 6.283, dist = 60 + Math.random() * 50; let tx = P.x + Math.cos(a) * dist, tz = P.z + Math.sin(a) * dist;
+    const r = Math.hypot(tx, tz) || 1, kk = clamp(r, 24, D.WORLD_R - 8) / r; tx *= kk; tz *= kk;
+    const Tf = 2.8; P.fly = { vx: (tx - P.x) / Tf, vz: (tz - P.z) / Tf, vy: (groundH(tx, tz) - P.y + .5 * GRAV * Tf * Tf) / Tf }; P.cap = null;
+  }
+  function updFly(dt) {
+    const f = P.fly; f.vy -= GRAV * dt; P.x += f.vx * dt; P.y += f.vy * dt; P.z += f.vz * dt; P.yaw += 1.2 * dt; shake = .08;
+    if (f.vy < 0 && P.y <= groundH(P.x, P.z)) {
+      P.fly = null; P.y = groundH(P.x, P.z); shake = .5; A.play('thud');
+      for (const o of colliders) { const ox = P.x - o.x, oz = P.z - o.z, od = Math.hypot(ox, oz) || 1, R = o.r + .6; if (od < R) { P.x = o.x + ox / od * R; P.z = o.z + oz / od * R; } }
+      UI.banner('Тебя выбросило!', 'До маяка ' + Math.round(Math.hypot(P.x, P.z)) + ' м. Иди на луч');
+    }
   }
   function updTornado(dt) {
     stormK = lerp(stormK, tor.on ? (tor.near ? .85 : .45) : 0, Math.min(1, dt * .6)); sky.material.uniforms.storm.value = stormK;
@@ -635,70 +654,144 @@ const G = (() => {
     }
     const pd = P.top ? 99 : Math.hypot(P.x - tor.x, P.z - tor.z);
     A.wind(clamp(1 - pd / 70, .15, 1) * k);
-    if (pd < 12) { shake = Math.max(shake, (1 - pd / 12) * .12); const pull = (1 - pd / 12) * 3 * dt; P.x += (tor.x - P.x) / pd * pull; P.z += (tor.z - P.z) / pd * pull;
-      if (!tor.warned) { tor.warned = true; UI.toast('Торнадо совсем рядом — держись!'); } }
-    if (tor.t >= tor.dur) { tor.on = false; torG.visible = false; tor.next = 190 + Math.random() * 150; }
+    if (tor.near && !P.top && !P.cap && !P.fly && tor.t < tor.dur - 4) {       // злой торнадо доворачивает на игрока
+      const want = Math.atan2(P.z - tor.z, P.x - tor.x), cur = Math.atan2(tor.vz, tor.vx); let da = want - cur; da = Math.atan2(Math.sin(da), Math.cos(da));
+      const na = cur + clamp(da, -.45 * dt, .45 * dt), sp = Math.hypot(tor.vx, tor.vz); tor.vx = Math.cos(na) * sp; tor.vz = Math.sin(na) * sp;
+    }
+    if (P.cap) {                                                 // игрока крутит в воронке
+      const c = P.cap; c.ang += 2.6 * dt; c.h += 4.6 * dt; const sw = sway(c.h), rad = 1.2 + c.h * .34;
+      P.x = tor.x + sw[0] + Math.cos(c.ang) * rad; P.z = tor.z + sw[1] + Math.sin(c.ang) * rad; P.y = gy + c.h; P.yaw += 1.7 * dt; shake = .18;
+      if (c.h > 26 || tor.t >= tor.dur - .1) torThrow();
+    } else if (pd < 12 && !P.fly) {
+      shake = Math.max(shake, (1 - pd / 12) * .14); const pull = (1 - pd / 12) * 5 * dt; P.x += (tor.x - P.x) / pd * pull; P.z += (tor.z - P.z) / pd * pull;
+      if (!tor.warned) { tor.warned = true; UI.toast('Торнадо совсем рядом — беги или прячься на маяке!'); }
+      if (pd < 4.2 && k > .8) torCapture();
+    }
+    if (tor.t >= tor.dur) { if (P.cap) torThrow(); tor.on = false; torG.visible = false; tor.next = 120 + Math.random() * 100; }
   }
 
-  // ---------- лента: покупные секции по 10 м, везут находки в главный горн ----------
-  const SEG = 10, beltItems = []; let beltMat, segGeo;
-  const beltSegs = () => Math.max(0, S.belt.length - 1), beltCost = () => Math.round(300 * Math.pow(1.5, beltSegs()));
-  const beltY = i => i === 0 ? HP.y + 1.0 : groundH(S.belt[i][0], S.belt[i][1]) + .6;
-  function addSeg(i) {
-    if (!beltMat) {
-      const c = document.createElement('canvas'); c.width = 64; c.height = 64; const x = c.getContext('2d');
-      x.fillStyle = '#3a3d44'; x.fillRect(0, 0, 64, 64); x.fillStyle = '#23252a'; for (let y = 0; y < 64; y += 16) x.fillRect(0, y, 64, 5);
-      x.fillStyle = '#e8b85a'; x.fillRect(0, 0, 4, 64); x.fillRect(60, 0, 4, 64);
-      const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; t.wrapS = t.wrapT = T.RepeatWrapping; t.repeat.set(1, SEG);
-      beltMat = new T.MeshLambertMaterial({ map: t });
-      segGeo = M.merge([M.P(M.box(.09, .22, SEG), 0xc98f3a, [.66, .04, 0], 0, 1, M.METAL), M.P(M.box(.09, .22, SEG), 0xc98f3a, [-.66, .04, 0], 0, 1, M.METAL),
-        ...[-4, 0, 4].flatMap(z => [M.P(M.cyl(.07, .09, .9, 6), 0x5a4a3a, [.55, -.5, z], 0, 1, M.WOOD), M.P(M.cyl(.07, .09, .9, 6), 0x5a4a3a, [-.55, -.5, z], 0, 1, M.WOOD),
-          M.P(M.cyl(.09, .09, 1.3, 8), 0x4c5864, [0, -.07, z], [0, 0, Math.PI / 2], 1, M.METAL)])], false);
+  // ---------- ленты-конструктор: секции по 10 м ставятся где угодно, поворачиваются и убираются ----------
+  // секция = [x, z, угол]: начало и направление движения. В конце находка переходит на соседнюю ленту, в горн или падает на песок.
+  const SEG = 10, beltItems = [], segs = []; let beltMat, segGeo, ghost = null, beltMode = false, beltFlip = false;
+  const beltSegs = () => S.belt.length, beltCost = () => Math.round(300 * Math.pow(1.4, S.belt.length));
+  const segEnd = b => [b[0] + Math.cos(b[2]) * SEG, b[1] + Math.sin(b[2]) * SEG];
+  function beltInit() {
+    if (S.belt.length && S.belt[0].length === 2) {            // старое сохранение: цепочка точек от горна
+      const old = S.belt; S.belt = [];
+      for (let i = old.length - 1; i > 0; i--) S.belt.push([old[i][0], old[i][1], Math.atan2(old[i - 1][1] - old[i][1], old[i - 1][0] - old[i][0])]);
     }
-    const a = S.belt[i], b = S.belt[i + 1], ya = beltY(i), yb = beltY(i + 1), g = new T.Group();
+    const c = document.createElement('canvas'); c.width = 64; c.height = 64; const x = c.getContext('2d');
+    x.fillStyle = '#3a3d44'; x.fillRect(0, 0, 64, 64); x.strokeStyle = '#8a8f9a'; x.lineWidth = 5;
+    for (const y of [10, 42]) { x.beginPath(); x.moveTo(14, y); x.lineTo(32, y + 16); x.lineTo(50, y); x.stroke(); }     // стрелки по ходу ленты
+    x.fillStyle = '#e8b85a'; x.fillRect(0, 0, 4, 64); x.fillRect(60, 0, 4, 64);
+    const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; t.wrapS = t.wrapT = T.RepeatWrapping; t.repeat.set(1, SEG);
+    beltMat = new T.MeshLambertMaterial({ map: t });
+    segGeo = M.merge([M.P(M.box(.09, .22, SEG), 0xc98f3a, [.66, .04, 0]), M.P(M.box(.09, .22, SEG), 0xc98f3a, [-.66, .04, 0]),
+      ...[-4, 0, 4].flatMap(z => [M.P(M.cyl(.07, .09, .9, 6), 0x5a4a3a, [.55, -.5, z], 0, 1, M.WOOD), M.P(M.cyl(.07, .09, .9, 6), 0x5a4a3a, [-.55, -.5, z], 0, 1, M.WOOD),
+        M.P(M.cyl(.09, .09, 1.3, 8), 0x4c5864, [0, -.07, z], [0, 0, Math.PI / 2], 1, M.METAL)])], false);
+    S.belt.forEach(b => addSeg(b, false)); beltLinks();
+    // призрак секции для режима постройки
+    ghost = new T.Group(); ghost.visible = false; scene.add(ghost);
+    const gm = new T.MeshBasicMaterial({ color: 0x7ff0a0, transparent: true, opacity: .5, depthWrite: false });
+    const gb = new T.Mesh(new T.BoxGeometry(1.4, .16, SEG), gm), ar = new T.Mesh(new T.ConeGeometry(.7, 1.6, 4), gm); ar.rotation.x = Math.PI / 2; ar.position.set(0, .7, SEG / 2 - 1); ghost.add(gb, ar); ghost.userData.m = gm;
+  }
+  function segMesh(b) {
+    const e = segEnd(b), ya = groundH(b[0], b[1]) + .6, yb = groundH(e[0], e[1]) + .6, g = new T.Group();
     const top = new T.Mesh(new T.BoxGeometry(1.24, .1, SEG), beltMat), fr = new T.Mesh(segGeo, decorMat); top.receiveShadow = fr.castShadow = true; g.add(top, fr);
-    g.position.set((a[0] + b[0]) / 2, (ya + yb) / 2, (a[1] + b[1]) / 2); g.lookAt(b[0], yb, b[1]); scene.add(g);
-    for (let k = 0; k <= SEG; k += 1.5) {                    // расчищаем место под лентой
-      const x = lerp(a[0], b[0], k / SEG), z = lerp(a[1], b[1], k / SEG);
+    g.position.set((b[0] + e[0]) / 2, (ya + yb) / 2, (b[1] + e[1]) / 2); g.lookAt(e[0], yb, e[1]);
+    return { b, e, ya, yb, g, next: null, ok: false };
+  }
+  function addSeg(b, clear) {
+    const sg = segMesh(b); scene.add(sg.g); segs.push(sg);
+    if (clear !== false) for (let k = 0; k <= SEG; k += 1.5) {                    // расчищаем место под лентой
+      const x = lerp(b[0], sg.e[0], k / SEG), z = lerp(b[1], sg.e[1], k / SEG);
       nearItems(x, z, 1.6, it => { if ((it.x - x) ** 2 + (it.z - z) ** 2 < 2 && it.t !== 'heart') { it.home = false; removeItem(it); } });
     }
+    return sg;
   }
-  function buildBelt() {
-    if (S.lh < 1) return 'Сначала разожги маяк хотя бы раз';
-    if (beltSegs() >= 16) return 'Лента уже максимальной длины';
-    const c = beltCost(); if (S.light < c) return 'Не хватает света: нужно ' + D.fmt(c) + ' ✦';
-    let from = S.belt[S.belt.length - 1], first = !from;
-    if (first) { const dx = P.x - HP.x, dz = P.z - HP.z, d = Math.hypot(dx, dz); if (d < 8) return 'Отойди от горна в ту сторону, куда вести ленту'; from = [HP.x + dx / d * 2.7, HP.z + dz / d * 2.7]; }
-    const dx = P.x - from[0], dz = P.z - from[1], d = Math.hypot(dx, dz);
-    if (d < 5) return 'Отойди дальше от конца ленты — секция строится в твою сторону';
-    const to = [from[0] + dx / d * SEG, from[1] + dz / d * SEG];
-    if (Math.hypot(to[0], to[1]) > C.lit - 1) return 'Туда лента не дотянется — там мгла. Разожги маяк сильнее';
-    if (Math.hypot(to[0], to[1]) < 8) return 'Слишком близко к маяку';
-    S.light -= c; if (first) S.belt.push(from); S.belt.push(to); addSeg(S.belt.length - 2); A.play('level'); save();
-    UI.banner('Секция ленты построена', 'Клади находки на ленту — они сами поедут в огонь'); return true;
+  function segPoint(sg, x, z) {                               // ближайшая точка секции
+    const t = clamp(((x - sg.b[0]) * (sg.e[0] - sg.b[0]) + (z - sg.b[1]) * (sg.e[1] - sg.b[1])) / (SEG * SEG), 0, 1);
+    const px = lerp(sg.b[0], sg.e[0], t), pz = lerp(sg.b[1], sg.e[1], t);
+    return { sg, t, x: px, z: pz, y: lerp(sg.ya, sg.yb, t), d: Math.hypot(x - px, z - pz) };
   }
-  function nearBelt(x, z) {                                   // ближайшая точка ленты: расстояние d и путь s от горна
+  function nearBelt(x, z, okOnly, skip) {
     let best = null;
-    for (let i = 0; i + 1 < S.belt.length; i++) {
-      const a = S.belt[i], b = S.belt[i + 1], t = clamp(((x - a[0]) * (b[0] - a[0]) + (z - a[1]) * (b[1] - a[1])) / (SEG * SEG), 0, 1);
-      const px = lerp(a[0], b[0], t), pz = lerp(a[1], b[1], t), d = Math.hypot(x - px, z - pz);
-      if (!best || d < best.d) best = { d, s: (i + t) * SEG, x: px, z: pz, y: lerp(beltY(i), beltY(i + 1), t) };
-    }
+    for (const sg of segs) { if (sg === skip || (okOnly && !sg.ok)) continue; const q = segPoint(sg, x, z); if (!best || q.d < best.d) best = q; }
     return best;
   }
-  function beltPut(info, s, from) {
+  function beltLinks() {                                      // куда ведёт конец каждой секции и доходит ли цепочка до огня
+    for (const sg of segs) {
+      const f = nearForge(sg.e[0], sg.e[1]);
+      if (Math.hypot(f.x - sg.e[0], f.z - sg.e[1]) < 5) sg.next = f;
+      else { const q = nearBelt(sg.e[0], sg.e[1], false, sg); sg.next = q && q.d < 1.8 && q.t < .97 ? q : null; }
+    }
+    for (const sg of segs) { let c = sg, n = 0; while (c && c.next && c.next.sg && n++ < 40) c = c.next.sg; sg.ok = !!(c && c.next && !c.next.sg); }
+  }
+  function beltPut(info, q, from) {
     const m = new T.Mesh(geo[info.t], rarMats[info.rar]); m.castShadow = true; m.rotation.y = Math.random() * 6; scene.add(m);
-    beltItems.push({ m, info, s, from });
+    beltItems.push({ m, info, sg: q.sg, d: q.t * SEG, from });
   }
   function updBelt(dt) {
-    if (beltMat) beltMat.map.offset.y -= dt * C.beltSp;
+    if (beltMat) beltMat.map.offset.y += dt * C.beltSp;
     for (let k = beltItems.length - 1; k >= 0; k--) {
-      const b = beltItems[k]; b.s -= C.beltSp * dt;
-      const i = Math.min(S.belt.length - 2, Math.max(0, Math.floor(b.s / SEG))), t = clamp(b.s / SEG - i, 0, 1), A0 = S.belt[i], B0 = S.belt[i + 1];
-      const x = lerp(A0[0], B0[0], t), z = lerp(A0[1], B0[1], t), y = lerp(beltY(i), beltY(i + 1), t) + .08 + D.ITEMS[b.info.t].size * .45;
+      const b = beltItems[k], sg = b.sg; b.d += C.beltSp * dt;
+      const t = Math.min(1, b.d / SEG), x = lerp(sg.b[0], sg.e[0], t), z = lerp(sg.b[1], sg.e[1], t), y = lerp(sg.ya, sg.yb, t) + .08 + D.ITEMS[b.info.t].size * .45;
       b.m.position.set(x, y, z);
-      if (b.s <= 0) { scene.remove(b.m); beltItems.splice(k, 1); const d = launch(b.info, x, y, z, b.from); d.noBelt = true; }
+      if (b.d < SEG && segs.includes(sg)) continue;
+      const n = segs.includes(sg) ? sg.next : null;
+      if (n && n.sg && (b.hops = (b.hops || 0) + 1) < 40) { b.sg = n.sg; b.d = n.t * SEG; continue; }   // на следующую ленту (не больше 40 пересадок — защита от кольца)
+      scene.remove(b.m); beltItems.splice(k, 1);
+      const dx = Math.cos(sg.b[2]), dz = Math.sin(sg.b[2]);
+      const d = n && !n.sg ? launch(b.info, x, y, z, b.from) : launch(b.info, x, y, z, b.from, new V3(dx * 3, 2, dz * 3));   // в горн или на песок
+      d.noBelt = true;
     }
+    if (beltMode) updGhost();
+  }
+  // режим постройки: призрак секции идёт перед игроком и смотрит туда же, куда он
+  function ghostPose() {
+    const fx = -Math.sin(P.yaw), fz = -Math.cos(P.yaw); let ang = Math.atan2(fz, fx), x = P.x + fx * 1.5, z = P.z + fz * 1.5;
+    if (beltFlip) { x += fx * SEG; z += fz * SEG; ang += Math.PI; }
+    let snapped = false;
+    for (const sg of segs) if (Math.hypot(sg.e[0] - x, sg.e[1] - z) < 2.6) { x = sg.e[0]; z = sg.e[1]; snapped = true; break; }   // начало прилипает к концу соседней ленты
+    if (!snapped) { const ex = x + Math.cos(ang) * SEG, ez = z + Math.sin(ang) * SEG;                                    // или конец — к началу соседней
+      for (const sg of segs) if (Math.hypot(sg.b[0] - ex, sg.b[1] - ez) < 3.6) { x += sg.b[0] - ex; z += sg.b[1] - ez; break; } }
+    return [x, z, ang];
+  }
+  function beltWhyNot(b) {
+    if (S.lh < 1) return 'Сначала разожги маяк хотя бы раз';
+    if (S.belt.length >= 30) return 'Больше 30 секций поставить нельзя';
+    if (S.light < beltCost()) return 'Не хватает света: нужно ' + D.fmt(beltCost()) + ' ✦';
+    const e = segEnd(b);
+    if (Math.hypot(b[0], b[1]) > D.WORLD_R - 2 || Math.hypot(e[0], e[1]) > D.WORLD_R - 2) return 'Слишком близко к бездне';
+    if (Math.hypot(b[0], b[1]) < 4.5 || Math.hypot(e[0], e[1]) < 4.5) return 'Мешает маяк';
+    return null;
+  }
+  function updGhost() {
+    const b = ghostPose(), e = segEnd(b), ya = groundH(b[0], b[1]) + .7, yb = groundH(e[0], e[1]) + .7;
+    ghost.position.set((b[0] + e[0]) / 2, (ya + yb) / 2, (b[1] + e[1]) / 2); ghost.lookAt(e[0], yb, e[1]);
+    ghost.userData.m.color.setHex(beltWhyNot(b) ? 0xff6a5a : 0x7ff0a0);
+  }
+  function beltStart() { if (P.top) goDown(); beltMode = true; beltFlip = false; ghost.visible = true; UI.beltBar(true); }
+  function beltStop() { beltMode = false; ghost.visible = false; UI.beltBar(false); }
+  function beltPlace() {
+    const b = ghostPose(), why = beltWhyNot(b); if (why) { UI.toast(why); A.play('no'); return false; }
+    S.light -= beltCost(); S.belt.push(b); const sg = addSeg(b); beltLinks(); A.play('buy'); save();
+    if (!sg.ok) UI.toast('Секция поставлена, но пока не ведёт к огню. Продолжи её до горна или до другой ленты');
+    else UI.toast('Секция поставлена — находки с неё едут в огонь');
+    return true;
+  }
+  function beltNearest() { const q = nearBelt(P.x, P.z); return q && q.d < 5 ? q.sg : null; }
+  function beltRemove() {
+    const sg = beltNearest(); if (!sg) { UI.toast('Подойди к секции, которую надо убрать'); return; }
+    const i = segs.indexOf(sg), back = Math.round(300 * Math.pow(1.4, S.belt.length - 1) * .5);
+    scene.remove(sg.g); segs.splice(i, 1); S.belt.splice(S.belt.indexOf(sg.b), 1); S.light += back; beltLinks(); A.play('thud'); save();
+    UI.toast('Секция убрана, вернулось ' + D.fmt(back) + ' ✦');
+  }
+  function beltReverse() {
+    const sg = beltNearest(); if (!sg) { UI.toast('Подойди к секции, которую надо развернуть'); return; }
+    const e = sg.e, nb = [e[0], e[1], sg.b[2] + Math.PI], i = segs.indexOf(sg); scene.remove(sg.g);
+    S.belt[S.belt.indexOf(sg.b)] = nb; const ns = segMesh(nb); scene.add(ns.g); segs[i] = ns; beltLinks(); A.play('pick'); save();
+    UI.toast(ns.ok ? 'Секция развёрнута и ведёт к огню' : 'Секция развёрнута. Сейчас она не ведёт к огню');
   }
 
   // ---------- крабы ----------
@@ -739,9 +832,9 @@ const G = (() => {
       } else if (c.st === 1) {
         const it = c.tg; it.claimed = false; removeItem(it); c.carry = { t: it.t, rar: it.rar, zone: it.zone };
         c.cm.geometry = geo[it.t]; c.cm.material = rarMats[it.rar]; c.cm.visible = true; c.st = 2; c.f = nearForge(c.x, c.z); c.b = null;
-        if (S.belt.length > 1) { const nb = nearBelt(c.x, c.z); if (nb.d + 3 < Math.hypot(c.f.x - c.x, c.f.z - c.z)) c.b = nb; }
+        { const nb = nearBelt(c.x, c.z, true); if (nb && nb.d + 3 < Math.hypot(c.f.x - c.x, c.f.z - c.z)) c.b = nb; }
       } else {
-        c.cm.visible = false; if (c.b) beltPut(c.carry, c.b.s, 'crab'); else launch(c.carry, c.x, c.m.position.y + 1, c.z, 'crab'); c.carry = null; c.st = 0; c.wait = .4;
+        c.cm.visible = false; if (c.b && segs.includes(c.b.sg)) beltPut(c.carry, c.b, 'crab'); else launch(c.carry, c.x, c.m.position.y + 1, c.z, 'crab'); c.carry = null; c.st = 0; c.wait = .4;
       }
       const cl = cellAt(c.x, c.z);
       c.m.position.set(c.x, groundH(c.x, c.z) + (cl ? cl.h * .5 : 0) + Math.abs(Math.sin(time * 14 + c.x)) * .08, c.z);
@@ -767,8 +860,8 @@ const G = (() => {
         d.vy -= GRAV * dt; p.x += d.vx * dt; p.y += d.vy * dt; p.z += d.vz * dt;
         const f = nearForge(p.x, p.z), hd = Math.hypot(p.x - f.x, p.z - f.z);
         if (hd < f.r && p.y < f.y + f.h && p.y > f.y - .2) { burn(d, f); done = true; }
-        else if (!d.noBelt && d.vy < 0 && S.belt.length > 1 && (nb = nearBelt(p.x, p.z)).d < 1.15 && p.y < nb.y + .5 && beltItems.length < 200) {
-          beltPut(d.info, nb.s, d.from === 'crab' ? 'crab' : 'hand'); A.play('pop'); done = true;
+        else if (!d.noBelt && d.vy < 0 && (nb = nearBelt(p.x, p.z)) && nb.d < 1.15 && p.y < nb.y + .5 && beltItems.length < 250) {
+          beltPut(d.info, nb, d.from === 'crab' ? 'crab' : 'hand'); A.play('pop'); done = true;
         }
         else if (p.y < groundH(p.x, p.z) + .3) {
           const r = Math.hypot(p.x, p.z);
@@ -781,8 +874,9 @@ const G = (() => {
       if (done) { scene.remove(d.m); dyn.splice(i, 1); }
     }
   }
+  const zMult = z => D.ZONES[z].r0 < C.lit ? D.ZONES[z].mult : 1;      // дальние находки стоят дорого, только если до их зоны достаёт свет маяка
   function valueOf(info) {
-    let v = D.ITEMS[info.t].v * D.ZONES[info.zone].mult * D.RAR[info.rar].mult;
+    let v = D.ITEMS[info.t].v * zMult(info.zone) * D.RAR[info.rar].mult;
     if (info.rar) v *= C.goldMul; return v;
   }
   function burn(d, F) {
@@ -834,6 +928,7 @@ const G = (() => {
     camera.updateMatrixWorld(); ray.setFromCamera(ndc, camera); const o = ray.ray.origin, d = ray.ray.direction;
     const hit = pickAt(o, d, C.reach);
     if (P.top) { if (hit) { hit.gd.use(); A.play('pick'); } return; }
+    if (beltMode || P.cap || P.fly) return;
     if (hit && hit.sp) { if (hit.sp.kind === 'door' || hit.sp.kind === 'post') useSpecial(hit.sp); else takeSpecial(hit.sp); return; }
     if (P.held) {                                 // с находкой в руках: целишься в горн — бросок
       const F = nearForge(o.x, o.z), hx = F.x - o.x, hz = F.z - o.z, hl = Math.hypot(hx, hz);
@@ -887,7 +982,7 @@ const G = (() => {
     }
   }
   function goHome() {
-    if (!S.up.home || ending) return; if (P.top) { goDown(); return; }
+    if (!S.up.home || ending || P.cap || P.fly) return; if (P.top) { goDown(); return; }
     if (Math.hypot(P.x, P.z) > 14) { P.back = { x: P.x, z: P.z, yaw: P.yaw }; P.x = 4.5; P.z = 13.5; P.yaw = Math.atan2(-(HP.x - P.x), -(HP.z - P.z)); }
     else if (P.back) { P.x = P.back.x; P.z = P.back.z; P.yaw = P.back.yaw; P.back = null; }
     else { UI.toast('Отойди от маяка — тогда раковина запомнит место'); return; }
@@ -915,11 +1010,11 @@ const G = (() => {
     ev.next = 80 + Math.random() * 50; const k = Math.random();
     if (k < .34) { ev.type = 'glow'; ev.t = ev.dur = 30; ev.name = '🌟 Сияние: весь свет ×2'; UI.banner('Сияние!', '30 секунд горн даёт двойной свет'); }
     else if (k < .67) {
-      let n = 0; nearItems(P.x, P.z, 26, it => { if (n < 16 && !it.rar && Math.random() < .12 && Math.hypot(it.x, it.z) < C.lit - 1 && it.t !== 'heart') { it.rar = 1; if (sparkFree.length) it.sp = sparkFree.pop(); writeItem(it); n++; } });
+      let n = 0; nearItems(P.x, P.z, 26, it => { if (n < 16 && !it.rar && Math.random() < .12 && it.t !== 'heart') { it.rar = 1; if (sparkFree.length) it.sp = sparkFree.pop(); writeItem(it); n++; } });
       UI.banner('Золотой отлив!', 'Рядом с тобой заблестели находки: ' + n); ev.type = 'gold'; ev.t = ev.dur = 4; ev.name = '✨ Золотой отлив';
     } else {
       const a = Math.random() * 6.283, d = 14 + Math.random() * 18; let x = P.x + Math.cos(a) * d, z = P.z + Math.sin(a) * d; const r = Math.hypot(x, z);
-      if (r > C.lit - 4) { x *= (C.lit - 4) / r; z *= (C.lit - 4) / r; } if (Math.hypot(x, z) < 15) { x = 18; z = 6; }
+      if (r > D.WORLD_R - 6) { x *= (D.WORLD_R - 6) / r; z *= (D.WORLD_R - 6) / r; } if (Math.hypot(x, z) < 15) { x = 18; z = 6; }
       const zi = zoneAt(Math.hypot(x, z));
       addSpecial('star', 0, x, z, M.star(), { val: 60 * D.ZONES[zi].mult * C.lightMul, pillar: true });
       UI.banner('Звездопад!', 'Где-то рядом упала звезда — ищи сияние'); ev.type = 'star'; ev.t = ev.dur = 4; ev.name = '⭐ Звездопад'; A.play('art');
@@ -1004,7 +1099,7 @@ const G = (() => {
     scene.fog.color.copy(u.hor.value); sun.color.set(a[2]).lerp(c1.set(b[2]), f); sun.intensity = lerp(a[3], b[3], f); hemi.intensity = lerp(a[4], b[4], f);
     hemi.color.copy(u.top.value).lerp(c2.set(0xffffff), .55);
     const night = i === 2 ? 1 - Math.abs(f - .5) * 1.2 : i === 1 ? f * .4 : i === 3 ? 0 : 0;
-    beam.userData.mat.opacity = .05 + night * .16 + S.lh * .008; wall.material.color.set(0x34557c).lerp(u.hor.value, .12);
+    beam.userData.mat.opacity = .05 + night * .16 + S.lh * .008; wall.material.color.set(0xffc060);
     const ang = t / 4 * 6.283, sx = Math.cos(ang * .5 + .6), sy = .35 + .3 * Math.cos(ang), sz = Math.sin(ang * .5 + .6);
     sun.position.set(P.x + sx * 90, 60 + sy * 60, P.z + sz * 90); sun.target.position.set(P.x, 0, P.z);
     u.sunDir.value.set(sx * 90, 60 + sy * 60, sz * 90).normalize(); u.sunCol.value.copy(sun.color); u.t.value = time;
@@ -1023,7 +1118,7 @@ const G = (() => {
     updFire(dt);
     if (S.beam.hold) { if (P.top) beam.rotation.y = P.yaw + Math.PI / 2; } else beam.rotation.y += dt * .35 * S.beam.sp;
     beam.visible = !!S.beam.on; lampMesh.material.color.setHex(S.beam.on ? 0xfff3c0 : 0x39424a);
-    wallR = ending ? wallR : lerp(wallR, C.lit + 1.5, Math.min(1, dt * 1.2)); wall.scale.set(wallR, 1, wallR);
+    wallR = ending ? wallR : lerp(wallR, C.lit + 1.5, Math.min(1, dt * 1.2)); wall.scale.set(wallR, .2, wallR);
     updFx(dt); updDyn(dt); updSky();
     for (const s of specials) { s.mesh.rotation.y += dt * (s.kind === 'star' || s.kind === 'part' ? 2 : .4); if (s.kind === 'part') s.mesh.position.y = s.y + .25 + Math.sin(time * 2 + s.x) * .12; s.glow.material.opacity = .55 + .3 * Math.sin(time * 3 + s.x); if (s.kind === 'star') s.mesh.position.y = s.y + .6 + Math.sin(time * 2) * .2; }
     const h = inst.heart[0]; heartPillar.visible = !!h; if (h) heartPillar.position.set(h.x, h.y + 78, h.z);
@@ -1041,27 +1136,28 @@ const G = (() => {
     // движение
     const K = input.keys; let mx = input.mx + (K.KeyD || K.ArrowRight ? 1 : 0) - (K.KeyA || K.ArrowLeft ? 1 : 0), mz = input.mz + (K.KeyS || K.ArrowDown ? 1 : 0) - (K.KeyW || K.ArrowUp ? 1 : 0);
     const ml = Math.hypot(mx, mz); if (ml > 1) { mx /= ml; mz /= ml; }
-    if (ml > .05 && !UI.open()) {
+    if (P.fly) updFly(dt);
+    if (ml > .05 && !UI.open() && !P.cap && !P.fly) {
       const s = Math.sin(P.yaw), c = Math.cos(P.yaw), sp = C.speed * dt * (P.held && P.held.t === 'heart' ? .8 : 1) * (S.hunger <= 0 ? .6 : 1) * (P.top ? .55 : 1);
       P.x += (mx * c + mz * s) * sp; P.z += (-mx * s + mz * c) * sp; P.bob += dt * 11 * Math.min(1, ml);
       if (!P.top) for (const o of colliders) { const ox = P.x - o.x, oz = P.z - o.z, od = Math.hypot(ox, oz), R = o.r + .45; if (od < R) { P.x = o.x + ox / od * R; P.z = o.z + oz / od * R; } }
-      const r = Math.hypot(P.x, P.z) || 1, lim = Math.min(C.lit - .8, D.WORLD_R - 1);
+      const r = Math.hypot(P.x, P.z) || 1, lim = D.WORLD_R - 1;
       if (P.top) { const k = clamp(r, 2.3, 4.05) / r; P.x *= k; P.z *= k; }
-      else if (r > lim) { P.x *= lim / r; P.z *= lim / r; if (time - lastToastWall > 4) { UI.toast(S.lh >= 7 ? 'Дальше — бездна' : 'Дальше мгла. Разожги маяк, чтобы пройти'); lastToastWall = time; } }
+      else if (r > lim) { P.x *= lim / r; P.z *= lim / r; if (time - lastToastWall > 4) { UI.toast('Дальше — бездна'); lastToastWall = time; } }
     }
     const cl = cellAt(P.x, P.z), ty = P.top ? 23.15 : groundH(P.x, P.z) + Math.min(1.3, cl ? cl.h * .55 : 0);
-    P.y = P.top ? ty : lerp(P.y, ty, Math.min(1, dt * 9));
+    if (!P.cap && !P.fly) P.y = P.top ? ty : lerp(P.y, ty, Math.min(1, dt * 9));
     if (P.top && (boardT -= dt) <= 0) { boardT = 1; drawBoards(); }
     camera.position.set(P.x + shake * (Math.random() - .5), P.y + EYE + Math.sin(P.bob) * .045 + shake * (Math.random() - .5), P.z); camera.rotation.set(P.pitch, P.yaw, 0);
     const pr = Math.hypot(P.x, P.z), z = pr < 16 || P.top ? -1 : zoneAt(pr);
-    if (z !== zoneShown) { zoneShown = z; if (z >= 0) { UI.zone(D.ZONES[z].name, '×' + D.ZONES[z].mult + ' света'); S.st.maxZone = Math.max(S.st.maxZone, z); if (z >= 1 && !S.posts.includes(z)) UI.toast('Здесь есть потухший горн. Найди 3 детали (' + partsIn(z) + '/3) и зажги его — не придётся бегать к маяку'); } }
+    if (z !== zoneShown) { zoneShown = z; if (z >= 0) { UI.zone(D.ZONES[z].name, zMult(z) > 1 || z === 0 ? '×' + zMult(z) + ' света' : 'свет маяка сюда не достаёт — находки пока дешёвые'); S.st.maxZone = Math.max(S.st.maxZone, z); if (z >= 1 && !S.posts.includes(z)) UI.toast('Здесь есть потухший горн. Найди 3 детали (' + partsIn(z) + '/3) и зажги его — не придётся бегать к маяку'); } }
     // мешок высыпается у горна
     const nf = nearForge(P.x, P.z), hd = Math.hypot(P.x - nf.x, P.z - nf.z); dumpT -= dt;
     if (P.top) { /* наверху мешок не высыпается */ }
     else if (hd < (nf.main ? 8.5 : 6.5) && P.bag.length && dumpT <= 0) { launch(P.bag.pop(), P.x, P.y + 1.2, P.z, 'bag'); dumpT = .11; A.play('throw'); }
-    else if (P.bag.length && dumpT <= 0 && S.belt.length > 1) {              // мешок высыпается на ленту
-      const nb = nearBelt(P.x, P.z);
-      if (nb.d < 4.5) { const t = .4, y0 = P.y + 1.2; launch(P.bag.pop(), P.x, y0, P.z, 'bag', new V3((nb.x - P.x) / t, (nb.y + .3 - y0 + .5 * GRAV * t * t) / t, (nb.z - P.z) / t)); dumpT = .13; A.play('throw'); }
+    else if (P.bag.length && dumpT <= 0 && !beltMode) {              // мешок высыпается на ленту, если она ведёт к огню
+      const nb = nearBelt(P.x, P.z, true);
+      if (nb && nb.d < 4.5) { const t = .4, y0 = P.y + 1.2; launch(P.bag.pop(), P.x, y0, P.z, 'bag', new V3((nb.x - P.x) / t, (nb.y + .3 - y0 + .5 * GRAV * t * t) / t, (nb.z - P.z) / t)); dumpT = .13; A.play('throw'); }
     }
     if (!P.top) updVac(dt); updCrabs(dt); updBelt(dt); updEvents(dt); updTornado(dt);
     // сытость
@@ -1084,7 +1180,7 @@ const G = (() => {
     if (!S.up.sense && !S.door) return null; let best = null, bd = 1e9;
     for (const s of specials) {
       if (s.kind === 'door' && (S.door || partsIn(0) < 3)) continue; if (s.kind === 'post' && partsIn(s.id) < 3) continue;
-      if (Math.hypot(s.x, s.z) > C.lit - 1) continue; const d = Math.hypot(s.x - P.x, s.z - P.z); if (d < bd) { bd = d; best = s; }
+      const d = Math.hypot(s.x - P.x, s.z - P.z); if (d < bd) { bd = d; best = s; }
     }
     return best && { d: bd, ang: Math.atan2(-(best.x - P.x), -(best.z - P.z)) - P.yaw, kind: best.kind };
   }
@@ -1097,7 +1193,7 @@ const G = (() => {
   window.addEventListener('pagehide', save); document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
 
   return {
-    init, get S() { return S; }, C, P, input, buy, kindle, canSee, action, goHome, save, rebirth, wipe, calc, senseTarget, lookInfo, touch, partsIn, goTop, goDown, startTornado, get tor() { return tor; }, get forges() { return forges; }, buildBelt, beltCost, beltSegs, get beltItems() { return beltItems; },
+    init, get S() { return S; }, C, P, input, buy, kindle, canSee, action, goHome, save, rebirth, wipe, calc, senseTarget, lookInfo, touch, partsIn, goTop, goDown, startTornado, get tor() { return tor; }, get forges() { return forges; }, beltCost, beltSegs, beltStart, beltStop, beltPlace, beltRemove, beltReverse, get beltFlip() { return beltFlip; }, set beltFlip(v) { beltFlip = v; }, get beltOk() { return segs.filter(g => g.ok).length; }, get segs() { return segs; }, get beltItems() { return beltItems; },
     start() { running = true; A.unlock(); A.set(S.opt.snd); }, get running() { return running; }, get rate() { return rate; }, get combo() { return combo; },
     get ending() { return ending; }, project(p) { tv.set(p.x, p.y, p.z).project(camera); return tv.z > 1 ? null : { x: (tv.x + 1) / 2 * window.innerWidth, y: (1 - tv.y) / 2 * window.innerHeight }; },
     HP, _dbg: { inst, specials, crabs, dyn, takeSpecial, sim(n, dt) { for (let i = 0; i < n; i++) { time += dt; step(dt); updDyn(dt); updFire(dt); } }, get camera() { return camera; }, get ev() { return ev; } }

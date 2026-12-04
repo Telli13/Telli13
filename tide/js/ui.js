@@ -24,12 +24,15 @@ const UI = (() => {
       for (const n of ['pointerup', 'pointercancel', 'pointerleave']) el.addEventListener(n, () => { el.classList.remove('on'); off && off(); });
     };
     hold($('bAct'), () => G.action()); hold($('bVac'), () => G.input.vac = true, () => G.input.vac = false); hold($('bHome'), () => G.goHome());
+    $('bbPlace').onclick = () => { G.beltPlace(); beltBar(true); }; $('bbFlip').onclick = () => { G.beltFlip = !G.beltFlip; }; $('bbDone').onclick = () => G.beltStop();
     $('popOk').onclick = () => { $('popup').classList.add('hide'); openName = null; nextPop(); };
     $('tabs').innerHTML = D.TABS.map(t => `<button data-t="${t[0]}">${t[1]}</button>`).join('');
     $('tabs').onclick = e => { const t = e.target.dataset.t; if (t) { tab = t; drawShop(); } };
     $('shopBody').onclick = e => {
       const b = e.target.closest('button'); if (!b) return;
-      if (b.dataset.id === 'belt') { const r = G.buildBelt(); if (r === true) { toggle(null); return; } toast(r); }
+      if (b.dataset.id === 'belt') { toggle(null); G.beltStart(); return; }
+      if (b.dataset.id === 'beltRev') { toggle(null); G.beltReverse(); return; }
+      if (b.dataset.id === 'beltDel') { toggle(null); G.beltRemove(); return; }
       else if (b.dataset.id === 'lh') G.kindle(); else G.buy(b.dataset.id); drawShop();
     };
   }
@@ -53,15 +56,16 @@ const UI = (() => {
     if (tab === 'fire') {
       const c = D.LH_COST[S.lh], can = S.lh < 8 && S.light >= c;
       h += `<div class="card main ${can ? 'can' : ''}"><div class="hd"><span class="ic">🗼</span>Маяк: ${D.LH_NAMES[S.lh]}<span class="lv">${S.lh}/8</span></div>` +
-        (S.lh < 8 ? `<p>Разожги огонь сильнее: мгла отступит до ${D.LIT[S.lh + 1]} м, откроются новые улучшения${[1, 3, 5].includes(S.lh) ? ' и <b>новая зона с дорогими находками</b>' : ''}.</p><button data-id="lh">Разжечь — ${D.fmt(c)} ✦</button>`
+        (S.lh < 8 ? `<p>Разожги огонь сильнее: свет достанет до ${D.LIT[S.lh + 1]} м, откроются новые улучшения${[1, 3, 5].includes(S.lh) ? ' и <b>находки в следующей зоне подорожают</b>' : ''}.</p><button data-id="lh">Разжечь — ${D.fmt(c)} ✦</button>`
           : `<p>Огонь горит в полную силу. ${S.heartDone ? 'Море вернулось.' : 'Найди Сердце моря на краю бездны — иди на столб света.'}</p>`) + '</div>';
     }
     if (tab === 'belt') {
-      const n = G.beltSegs(), c = G.beltCost(), can = S.lh >= 1 && n < 16 && S.light >= c;
-      h += `<div class="card main ${can ? 'can' : ''}"><div class="hd"><span class="ic">🛤</span>Лента к горну<span class="lv">${n}/16 секций · ${n * 10} м</span></div>
-        <p>Как на фабрике: положил находку на ленту — она сама едет в огонь. Мешок высыпается на ленту сам, крабы тоже несут к ней.<br>
-        <b>Как строить:</b> встань там, куда вести ленту, и нажми кнопку. Секция (10 м) строится от ${n ? 'конца ленты' : 'горна'} в твою сторону.</p>
-        <button data-id="belt">${S.lh < 1 ? 'Нужен 1-й уровень маяка' : n >= 16 ? 'Максимум' : 'Построить секцию — ' + D.fmt(c) + ' ✦'}</button></div>`;
+      const n = G.beltSegs(), c = G.beltCost(), can = S.lh >= 1 && n < 30 && S.light >= c;
+      h += `<div class="card main ${can ? 'can' : ''}"><div class="hd"><span class="ic">🛤</span>Ленты<span class="lv">секций: ${n}/30 · ведут к огню: ${G.beltOk}</span></div>
+        <p>Ленту можно ставить где угодно. Находка едет по стрелкам; в конце секции она переходит на соседнюю ленту, падает в горн (если он ближе 5 м) или на песок.<br>
+        <b>Как ставить:</b> нажми кнопку — перед тобой появится зелёная секция. Повернись и подойди, куда надо, и подтверди. Конец к концу секции прилипают сами.</p>
+        <button data-id="belt">${S.lh < 1 ? 'Нужен 1-й уровень маяка' : 'Ставить секции — ' + D.fmt(c) + ' ✦ за штуку'}</button>
+        <button data-id="beltRev">⇄ Развернуть ближайшую секцию</button><button data-id="beltDel">✖ Убрать ближайшую (вернётся половина цены)</button></div>`;
     }
     if (tab === 'hands') {
       const st = D.stage(S);
@@ -171,5 +175,6 @@ const UI = (() => {
       $('reb').onclick = () => G.rebirth();
     }
   }
-  return { init, toast, floater, artifact, letter, banner, eventBar, ending, toggle, open: () => !!openName, zone, questDone, frame, popup };
+  function beltBar(on) { $('beltBar').classList.toggle('hide', !on); if (on) $('bbPlace').textContent = '✔ Поставить · ' + D.fmt(G.beltCost()) + ' ✦'; }
+  return { beltBar, init, toast, floater, artifact, letter, banner, eventBar, ending, toggle, open: () => !!openName, zone, questDone, frame, popup };
 })();

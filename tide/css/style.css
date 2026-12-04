@@ -113,3 +113,8 @@ body:not(.desk) #toasts div{max-width:64vw;text-align:left}
 #vit{display:flex;align-items:center;gap:6px;font-size:12px;text-shadow:0 1px 3px #000}
 #hun{display:block;width:74px;height:9px;border-radius:5px;background:rgba(20,28,44,.75);border:1px solid #fff4;overflow:hidden}
 #hun i{display:block;height:100%;background:linear-gradient(90deg,#ff7a3a,#ffd66e)}#hun.low i{background:#ff4a3a}
+
+#beltBar{position:absolute;left:50%;bottom:calc(60px + env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;gap:8px;flex-wrap:wrap;justify-content:center;width:max-content;max-width:96vw}
+#beltBar button{padding:11px 14px;border-radius:14px;background:rgba(20,28,44,.85);border:2px solid #fff5;font:800 14px Rubik;white-space:nowrap}
+#beltBar #bbPlace{background:linear-gradient(#9ff0b0,#3fbf6a);color:#0c2a14;border-color:#fff}
+.card.main button+button{background:#2c3a58;color:#fff6e0;font-size:13px}
