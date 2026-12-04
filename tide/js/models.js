@@ -114,6 +114,15 @@ const M = (() => {
     P(new T.OctahedronGeometry(.5), 0xffd060, 0, [H, 0, 0], [.55, 1.3, .55])], false, true);
   const part = () => merge([P(tor(.26, .08, 6, 14), 0xe8a040, 0, 0, 1, METAL), P(cyl(.1, .1, .2, 8), 0xc9772a, 0, [H, 0, 0], 1, METAL),
     ...[0, 1, 2, 3, 4, 5].map(i => P(box(.12, .14, .12), 0xe8a040, [Math.cos(i * 1.047) * .36, Math.sin(i * 1.047) * .36, 0], [0, 0, i * 1.047], 1, METAL))], false);
+  // враги из песка
+  const spider = () => merge([P(sph(.42, 10, 8), 0x2a2030, [0, .55, -.25], 0, [1, .8, 1.3]), P(sph(.26, 10, 8), 0x3a2a44, [0, .5, .3]),
+    P(sph(.06, 6, 5), 0xff3030, [.1, .58, .52]), P(sph(.06, 6, 5), 0xff3030, [-.1, .58, .52]), P(cone(.05, .2, 5), 0xd8d0c0, [.08, .36, .5], [Math.PI, 0, 0]), P(cone(.05, .2, 5), 0xd8d0c0, [-.08, .36, .5], [Math.PI, 0, 0]),
+    ...[-1, 1].flatMap(sd => [-.45, -.15, .15, .45].flatMap(z => [P(cyl(.035, .035, .6, 5), 0x1c1622, [sd * .45, .62, z], [0, 0, sd * -1.0]), P(cyl(.03, .02, .7, 5), 0x1c1622, [sd * .85, .38, z], [0, 0, sd * .45])]))], false);
+  const pirate = () => merge([P(cyl(.26, .2, .85, 10), 0x3a4a5e, [0, 1.05, 0], 0, 1, ROPE), P(cyl(.3, .3, .1, 10), 0x7a2a22, [0, .68, 0]),
+    P(cyl(.09, .08, .65, 6), 0xd8d0c0, [.13, .33, 0]), P(cyl(.09, .08, .65, 6), 0xd8d0c0, [-.13, .33, 0]),
+    P(cyl(.06, .05, .7, 6), 0xd8d0c0, [.36, 1.1, .12], [-.5, 0, -.25]), P(cyl(.06, .05, .7, 6), 0xd8d0c0, [-.36, 1.1, 0], [0, 0, .2]),
+    P(box(.05, .9, .1), 0xc8ccd4, [.5, 1.35, .5], [-1.0, 0, 0], 1, METAL), P(box(.2, .06, .06), 0xc98f3a, [.45, 1.0, .28]),
+    P(cyl(.34, .34, .05, 12), 0x1c1a20, [0, 1.98, 0]), P(cyl(.2, .24, .22, 10), 0x1c1a20, [0, 2.1, 0])], false);
   const crab = () => merge([P(sph(.5, 12, 8), 0xe8552e, [0, .35, 0], 0, [1.25, .55, 1]),
     P(sph(.2, 8, 6), 0xf07a4a, [.58, .4, .5], 0, [1, .7, 1.4]), P(sph(.2, 8, 6), 0xf07a4a, [-.58, .4, .5], 0, [1, .7, 1.4]),
     P(cyl(.035, .035, .25, 6), 0xe8552e, [.2, .65, .35]), P(cyl(.035, .035, .25, 6), 0xe8552e, [-.2, .65, .35]),
@@ -219,5 +228,5 @@ const M = (() => {
     const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; return t;
   }
 
-  return { P, merge, items, chest, letter, star, part, crab, asset, has, rock, coral, kelp, box, cyl, cone, ico, sph, tor, lathe, atlas, sandTex, flameTex, coalTex, WOOD, METAL, CLAY, ROPE };
+  return { P, merge, items, chest, letter, star, part, spider, pirate, crab, asset, has, rock, coral, kelp, box, cyl, cone, ico, sph, tor, lathe, atlas, sandTex, flameTex, coalTex, WOOD, METAL, CLAY, ROPE };
 })();

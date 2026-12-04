@@ -149,6 +149,7 @@ const UI = (() => {
     $('bHome').textContent = Math.hypot(P.x, P.z) > 14 ? '🏠' : '↩';
     $('held').textContent = P.held ? '✋ ' + D.ITEMS[P.held.t].name + ' · ' + D.ITEMS[P.held.t].w + ' кг' : '';
     $('bag').textContent = C.bagCap ? '🎒 ' + P.bag.length + '/' + C.bagCap : '';
+    $('hpb').firstChild.style.width = Math.max(0, S.hp) + '%';
     $('hun').firstChild.style.width = S.hunger + '%'; $('hun').classList.toggle('low', S.hunger < 20);
     $('foodN').textContent = '🍖' + S.food; $('medN').textContent = S.meds ? '💊' + S.meds : '';
     const cb = G.combo; $('combo').classList.toggle('hide', cb.n < 2);
@@ -175,6 +176,7 @@ const UI = (() => {
       $('reb').onclick = () => G.rebirth();
     }
   }
+  function flash() { const e = $('hurt'); e.classList.add('on'); setTimeout(() => e.classList.remove('on'), 60); }
   function beltBar(on) { $('beltBar').classList.toggle('hide', !on); if (on) $('bbPlace').textContent = '✔ Поставить · ' + D.fmt(G.beltCost()) + ' ✦'; }
-  return { beltBar, init, toast, floater, artifact, letter, banner, eventBar, ending, toggle, open: () => !!openName, zone, questDone, frame, popup };
+  return { flash, beltBar, init, toast, floater, artifact, letter, banner, eventBar, ending, toggle, open: () => !!openName, zone, questDone, frame, popup };
 })();

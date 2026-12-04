@@ -46,6 +46,7 @@ const A = (() => {
     burn: n => { noise(0, .3, 1800, .12, .6); const p = 440 * Math.pow(1.0595, Math.min(n || 0, 24)); tone(p, 0, .25, 'triangle', .16); tone(p * 1.5, .05, .25, 'sine', .08); },
     buy: () => { tone(660, 0, .1, 'triangle', .15); tone(880, .08, .16, 'triangle', .15); },
     art: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, i * .09, .5, 'sine', .13)),
+    shot: () => { noise(0, .12, 2400, .25, .5); tone(180, 0, .1, 'square', .12, 60); },
     ring: () => { for (let i = 0; i < 3; i++) { tone(440, i * 1.4, .9, 'sine', .1); tone(480, i * 1.4, .9, 'sine', .1); } },
     level: () => { [262, 330, 392, 523, 659, 784].forEach((f, i) => tone(f, i * .11, .9, 'triangle', .14)); noise(0, 1.2, 600, .1, .4); }
   };

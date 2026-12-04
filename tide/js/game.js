@@ -10,7 +10,7 @@ const G = (() => {
   // ---------- сохранение ----------
   const fresh = () => ({
     light: 0, total: 0, lh: 0, up: {}, arts: [], letters: [], chests: [], bottles: [], quest: 0, pearls: 0,
-    heartDone: false, parts: [], posts: [], door: false, belt: [], hunger: 100, food: 0, meds: 0, beam: { on: 1, sp: 1, hold: 0 }, calls: 0, crabRate: 0, last: Date.now(), runs: 0,
+    heartDone: false, parts: [], posts: [], door: false, belt: [], hunger: 100, food: 0, meds: 0, hp: 100, kills: 0, beam: { on: 1, sp: 1, hold: 0 }, calls: 0, crabRate: 0, last: Date.now(), runs: 0,
     st: { picked: 0, burned: 0, bought: 0, goldBurned: 0, bestCombo: 0, maxZone: 0, heartPicked: 0, time: 0 },
     opt: { snd: 1, q: touch ? 0 : 1, sens: 1 }
   });
@@ -36,7 +36,7 @@ const G = (() => {
     C.lightMul = (1 + u.lens * .2) * (1 + a.light) * (1 + S.pearls * .5) * (S.door ? 2 : 1);
     C.comboMax = 1.5 + u.combo * .5; C.comboTime = 5 + a.combo; C.critP = u.crit * .05;
     C.respawn = 200 * (1 - u.tide * .2) * (1 - Math.min(.5, a.tide)); C.goldMul = 1 + u.gold * .3 + a.gold;
-    C.lit = D.LIT[S.lh]; C.beltSp = 4 * (1 + u.beltSp * .3);
+    C.lit = D.LIT[S.lh]; C.gun = u.gun; C.gunDmg = 2 + u.gunD; C.gunDt = .55 / (1 + u.gunR * .4); C.beltSp = 4 * (1 + u.beltSp * .3);
   }
 
   // ---------- утилиты ----------
@@ -497,16 +497,105 @@ const G = (() => {
     vacMesh = new T.Mesh(M.merge([M.P(M.cone(.16, .5, 14), 0xf3c3a2, [0, 0, 0], [Math.PI / 2, 0, 0]), M.P(M.cyl(.06, .09, .3, 10), 0xc98f3a, [0, 0, .35], [Math.PI / 2, 0, 0]),
       M.P(M.tor(.16, .03, 6, 14), 0xe8b85a, [0, 0, -.25])]), decorMat);
     vacMesh.position.set(.42, -.34, -.75); vacMesh.scale.setScalar(.6); vacMesh.visible = false; camera.add(vacMesh);
+    gunMesh = new T.Mesh(M.merge([M.P(M.cyl(.035, .04, .7, 8), 0x4c5864, [0, 0, -.2], [Math.PI / 2, 0, 0], 1, M.METAL), M.P(M.box(.09, .12, .5), 0x7d4c28, [0, -.05, .2], 0, 1, M.WOOD),
+      M.P(M.box(.06, .2, .08), 0x5a3d28, [0, -.18, .3], [.3, 0, 0], 1, M.WOOD), M.P(M.cone(.05, .16, 6), 0xe8b85a, [0, 0, -.62], [-Math.PI / 2, 0, 0], 1, M.METAL)], false), decorMat);
+    gunMesh.position.set(.16, -.26, -.6); gunMesh.visible = false; camera.add(gunMesh);
+    tracer = new T.Mesh(new T.CylinderGeometry(.03, .03, 1, 5), new T.MeshBasicMaterial({ color: 0xfff0a0, fog: false })); tracer.visible = false; scene.add(tracer);
   }
 
   // ---------- еда и лекарства ----------
-  let hungryT = -99, shake = 0, boardT = 0;
+  let hungryT = -99, shake = 0, boardT = 0, nightK = 0, gunMesh, tracer, tracerT = 0, gunT = 0, spawnT = 20, hurtT = 99;
   function collect(t) {
     const I = D.ITEMS[t];
     if (I.med) { S.meds += I.med; UI.toast('💊 ' + I.name + ' — в аптечку (всего ' + S.meds + ')'); A.play('pick'); return; }
     if (S.hunger <= 100 - I.food * .6) { S.hunger = Math.min(100, S.hunger + I.food); UI.toast('🍖 Съел: ' + I.name + ' (+' + I.food + ' сытости)'); }
     else { S.food++; UI.toast('🍖 ' + I.name + ' — в припасы (' + S.food + ')'); }
     A.play('pop');
+  }
+
+  // ---------- твари из песка, здоровье, оружие ----------
+  const enemies = [], EN = [
+    { name: 'Песчаный краб', hp: 2, sp: 4.2, dmg: 4, sc: 1.5, pay: 6 },
+    { name: 'Паук-могильщик', hp: 4, sp: 5.0, dmg: 6, sc: 1.5, pay: 10 },
+    { name: 'Мёртвый пират', hp: 8, sp: 3.6, dmg: 9, sc: 1.0, pay: 22 }];
+  let enGeo, enMat;
+  function spawnEnemy(type, x, z) {
+    if (!enGeo) { enGeo = [M.crab(), M.spider(), M.pirate()]; enMat = decorMat.clone(); enMat.color.setRGB(.55, .3, .75); }
+    const E = EN[type], g = new T.Group(), m = new T.Mesh(enGeo[type], type === 0 ? enMat : decorMat); m.castShadow = true; g.add(m); g.scale.setScalar(E.sc);
+    if (type === 2 && M.has('Skull')) { const h = new T.Mesh(skullG = skullG || M.asset('Skull', .5), decorMat); h.position.y = 1.72; g.add(h); }
+    scene.add(g); const zi = zoneAt(Math.hypot(x, z));
+    const e = { type, g, x, z, y: groundH(x, z), hp: E.hp * (1 + zi * .4), st: 0, t: 0, hitT: 0, wob: Math.random() * 6, pay: E.pay * zMult(zi) }; enemies.push(e);
+    burst(x, e.y + .3, z, 14, 0xd8c090); return e;
+  }
+  let skullG;
+  function hurtEnemy(e, dmg) {
+    e.hp -= dmg; e.flash = .15; burst(e.x, e.y + 1, e.z, 6, 0xff9050); A.play('thud');
+    if (e.hp <= 0 && e.st !== 2) {
+      e.st = 2; e.t = 0; S.kills++; const v = e.pay * C.lightMul; gain(v, { x: e.x, y: e.y + 1.5, z: e.z }, EN[e.type].name + ' ');
+      if (Math.random() < .3) addItem({ t: Math.random() < .5 ? 'bandage' : 'can', x: e.x, z: e.z, ry: 0, rx: 0, rz: 0, s: 1.2, rar: 0, zone: 0, home: false, tint: 1 });
+    }
+  }
+  function shoot(e) {
+    gunT = C.gunDt; A.play('shot'); camera.getWorldPosition(tv); const sx = tv.x, sy = tv.y - .25, sz = tv.z, ex = e.x, ey = e.y + .8 * EN[e.type].sc, ez = e.z;
+    const L = Math.hypot(ex - sx, ey - sy, ez - sz); tracer.position.set((sx + ex) / 2, (sy + ey) / 2, (sz + ez) / 2); tracer.scale.set(1, L, 1);
+    tracer.quaternion.setFromUnitVectors(new V3(0, 1, 0), new V3((ex - sx) / L, (ey - sy) / L, (ez - sz) / L)); tracer.visible = true; tracerT = .07; gunMesh.position.z = -.5;
+    hurtEnemy(e, C.gunDmg);
+  }
+  function hurtPlayer(dmg) {
+    S.hp -= dmg; hurtT = 0; shake = Math.max(shake, .2); A.play('no'); UI.flash();
+    if (S.hp < 40 && S.meds > 0) { S.meds--; S.hp = Math.min(100, S.hp + 45); UI.toast('💊 Использовал лекарство. Осталось: ' + S.meds); }
+    if (S.hp <= 0) {                                             // потерял сознание — очнулся у маяка
+      const lost = S.light * .3; S.light -= lost; S.hp = 60; P.bag.length = 0; P.held = null; showHeld(); P.x = 5.5; P.z = 4.5; P.back = null;
+      enemies.forEach(e => { e.st = 2; e.t = 0; });
+      UI.popup('💀', 'Ты потерял сознание', 'Крабы-носильщики дотащили тебя до маяка. Мешок остался на дне.', lost >= 1 ? 'Потеряно ' + D.fmt(lost) + ' ✦' : '');
+    }
+  }
+  function updEnemies(dt) {
+    gunT -= dt; hurtT += dt; gunMesh.visible = !!C.gun && !P.top; gunMesh.position.z = lerp(gunMesh.position.z, -.6, Math.min(1, dt * 12));
+    if ((tracerT -= dt) <= 0) tracer.visible = false;
+    if (hurtT > 10 && S.hp < 100) S.hp = Math.min(100, S.hp + dt * 1.5);
+    const pr = Math.hypot(P.x, P.z), zi = zoneAt(pr), dark = pr > C.lit, calm = S.st.time < 150 || S.st.burned < 5;
+    // появление: чем дальше от маяка, темнее и позже — тем чаще
+    spawnT -= dt * (1 + zi * .6 + nightK * 1.6 + (dark ? 1 : 0));
+    const cap = Math.min(9, 2 + zi + Math.round(nightK * 2) + (dark ? 2 : 0));
+    if (spawnT <= 0 && !calm && !P.cap && !P.fly) {
+      spawnT = 9;
+      if (enemies.length < cap && (P.top ? nightK > .2 : pr > 18)) {
+        const a = Math.random() * 6.283, d = P.top ? 20 + Math.random() * 16 : 13 + Math.random() * 7; let x = (P.top ? 0 : P.x) + Math.cos(a) * d, z = (P.top ? 0 : P.z) + Math.sin(a) * d;
+        const r = Math.hypot(x, z);
+        if (r > 17 && r < D.WORLD_R - 3 && !colliders.some(c => (c.x - x) ** 2 + (c.z - z) ** 2 < (c.r + 1) ** 2)) {
+          const z2 = zoneAt(r), k = Math.random(); spawnEnemy(z2 === 0 ? (k < .8 ? 0 : 1) : z2 === 1 ? (k < .5 ? 0 : k < .9 ? 1 : 2) : z2 === 2 ? (k < .5 ? 1 : 2) : (k < .25 ? 1 : 2), x, z);
+        }
+      }
+    }
+    let aim = null, ad = .9;                                      // авто-выстрел по той, на кого смотришь
+    camera.getWorldDirection(tv); const fx = tv.x, fy = tv.y, fz = tv.z, cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
+    for (let i = enemies.length - 1; i >= 0; i--) {
+      const e = enemies[i], E = EN[e.type]; e.t += dt;
+      if (e.st === 0) { if (e.t > 1) { e.st = 1; e.t = 0; } }
+      else if (e.st === 2) { if (e.t > .6) { scene.remove(e.g); enemies.splice(i, 1); continue; } }
+      else {
+        const tx = P.top ? e.x * .98 : P.x, tz = P.top ? e.z * .98 : P.z, dx = tx - e.x, dz = tz - e.z, d = Math.hypot(dx, dz) || 1;
+        if (d > 75 && !P.top) { e.st = 2; e.t = 0; continue; }
+        if (d > 1.5) {
+          e.x += dx / d * E.sp * dt; e.z += dz / d * E.sp * dt;
+          for (const o of colliders) { const ox = e.x - o.x, oz = e.z - o.z, od = Math.hypot(ox, oz) || 1, R = o.r + .6; if (od < R) { e.x = o.x + ox / od * R - oz / od * dt * 3; e.z = o.z + oz / od * R + ox / od * dt * 3; } }
+          const r = Math.hypot(e.x, e.z); if (r < 15) { e.x *= 15 / r; e.z *= 15 / r; }       // к огню у маяка не подходят
+          e.g.rotation.y = Math.atan2(dx, dz);
+        } else if (!P.top && !P.cap && !P.fly && (e.hitT -= dt) <= 0) { e.hitT = 1.3; hurtPlayer(E.dmg * (1 + zoneAt(Math.hypot(e.x, e.z)) * .3)); e.lunge = .25; }
+        if (C.gun && !P.top) { const vx = e.x - cx, vy = e.y + .8 - cy, vz = e.z - cz, L = Math.hypot(vx, vy, vz), c = (vx * fx + vy * fy + vz * fz) / L; if (L < 22 && c > ad) { ad = c; aim = e; } }
+      }
+      e.y = groundH(e.x, e.z); e.flash = Math.max(0, (e.flash || 0) - dt); e.lunge = Math.max(0, (e.lunge || 0) - dt);
+      const k = e.st === 0 ? e.t - 1 : e.st === 2 ? -e.t / .6 : 0, sc = E.sc * (1 + (e.flash > 0 ? .18 : 0));
+      e.g.position.set(e.x, e.y + k * 1.6 * E.sc + Math.abs(Math.sin(time * 11 + e.wob)) * .08, e.z); e.g.scale.setScalar(sc);
+      e.g.rotation.z = Math.sin(time * 9 + e.wob) * .08; e.g.rotation.x = e.lunge > 0 ? .5 : 0;
+    }
+    if (aim && gunT <= 0 && !UI.open()) shoot(aim);
+  }
+  function beamBurn(dt) {                                         // остановленный луч маяка жжёт тварей
+    if (!(S.beam.on && S.beam.hold && P.top)) return;
+    const fx = -Math.sin(P.yaw), fz = -Math.cos(P.yaw);
+    for (const e of enemies) { if (e.st !== 1) continue; const d = Math.hypot(e.x, e.z) || 1; if (d < 160 && (e.x * fx + e.z * fz) / d > .992) { e.burnT = (e.burnT || 0) + dt; if (e.burnT > .25) { e.burnT = 0; hurtEnemy(e, 1.2); } } }
   }
 
   // ---------- верх маяка: галерея с приборами ----------
@@ -561,7 +650,7 @@ const G = (() => {
         ['Артефакты', S.arts.length + ' / ' + D.ARTS.length], ['Письма', S.letters.length + ' / ' + D.LETTERS.length], ['Крабы · секций ленты', S.up.crab + ' · ' + beltSegs()],
         ['На дне', Math.floor(S.st.time / 60) + ' мин']],
       [[q[S.quest] ? '▶ ' + q[S.quest][0] : 'Все задания выполнены', ''], [q[S.quest + 1] ? '· ' + q[S.quest + 1][0] : '', ''], [q[S.quest + 2] ? '· ' + q[S.quest + 2][0] : '', ''],
-        ['Дальние горны', S.posts.length + ' / 3'], ['Сытость', Math.round(S.hunger) + '%  припасы ' + S.food], ['Аптечка', S.meds + ' шт.'],
+        ['Дальние горны', S.posts.length + ' / 3'], ['Сытость', Math.round(S.hunger) + '%  припасы ' + S.food], ['Здоровье · аптечка', Math.round(S.hp) + '% · ' + S.meds + ' шт.'], ['Тварей побеждено', S.kills],
         ['До маяка', S.lh < 8 ? f(Math.max(0, D.LH_COST[S.lh] - S.light)) + ' ✦' : 'горит в полную силу']]];
     boards.forEach((b, i) => {
       const x = b.c.getContext('2d'); x.fillStyle = '#0e1c2a'; x.fillRect(0, 0, 512, 360); x.strokeStyle = '#e8b85a'; x.lineWidth = 4; x.strokeRect(8, 8, 496, 344);
@@ -859,6 +948,8 @@ const G = (() => {
       } else {
         d.vy -= GRAV * dt; p.x += d.vx * dt; p.y += d.vy * dt; p.z += d.vz * dt;
         const f = nearForge(p.x, p.z), hd = Math.hypot(p.x - f.x, p.z - f.z);
+        const en = d.mode === 'fly' && d.from !== 'crab' && !d.hitE ? enemies.find(e => e.st === 1 && (e.x - p.x) ** 2 + (e.z - p.z) ** 2 < 1.3 && Math.abs(p.y - e.y - 1) < 1.6) : null;
+        if (en) { d.hitE = true; hurtEnemy(en, 1 + D.ITEMS[d.info.t].w / 8); d.vx *= -.2; d.vz *= -.2; d.vy = 3; }   // брошенной находкой можно ударить
         if (hd < f.r && p.y < f.y + f.h && p.y > f.y - .2) { burn(d, f); done = true; }
         else if (!d.noBelt && d.vy < 0 && (nb = nearBelt(p.x, p.z)) && nb.d < 1.15 && p.y < nb.y + .5 && beltItems.length < 250) {
           beltPut(d.info, nb, d.from === 'crab' ? 'crab' : 'hand'); A.play('pop'); done = true;
@@ -926,6 +1017,10 @@ const G = (() => {
     if (!running || ending) return;
     if (sx == null) ndc.set(0, 0); else ndc.set(sx / window.innerWidth * 2 - 1, -(sy / window.innerHeight) * 2 + 1);
     camera.updateMatrixWorld(); ray.setFromCamera(ndc, camera); const o = ray.ray.origin, d = ray.ray.direction;
+    if (!P.top && C.gun) {                                         // тап по твари — выстрел
+      let be = null, bt = 30; for (const e of enemies) { if (e.st !== 1) continue; tv.set(e.x - o.x, e.y + .8 - o.y, e.z - o.z); const t = tv.dot(d); if (t > 0 && t < bt && tv.lengthSq() - t * t < 1.4) { bt = t; be = e; } }
+      if (be) { if (gunT <= 0) shoot(be); return; }
+    }
     const hit = pickAt(o, d, C.reach);
     if (P.top) { if (hit) { hit.gd.use(); A.play('pick'); } return; }
     if (beltMode || P.cap || P.fly) return;
@@ -1098,7 +1193,7 @@ const G = (() => {
     const u = sky.material.uniforms; u.top.value.set(a[0]).lerp(c1.set(b[0]), f); u.hor.value.set(a[1]).lerp(c1.set(b[1]), f);
     scene.fog.color.copy(u.hor.value); sun.color.set(a[2]).lerp(c1.set(b[2]), f); sun.intensity = lerp(a[3], b[3], f); hemi.intensity = lerp(a[4], b[4], f);
     hemi.color.copy(u.top.value).lerp(c2.set(0xffffff), .55);
-    const night = i === 2 ? 1 - Math.abs(f - .5) * 1.2 : i === 1 ? f * .4 : i === 3 ? 0 : 0;
+    const night = nightK = i === 2 ? 1 - Math.abs(f - .5) * 1.2 : i === 1 ? f * .4 : i === 3 ? 0 : 0;
     beam.userData.mat.opacity = .05 + night * .16 + S.lh * .008; wall.material.color.set(0xffc060);
     const ang = t / 4 * 6.283, sx = Math.cos(ang * .5 + .6), sy = .35 + .3 * Math.cos(ang), sz = Math.sin(ang * .5 + .6);
     sun.position.set(P.x + sx * 90, 60 + sy * 60, P.z + sz * 90); sun.target.position.set(P.x, 0, P.z);
@@ -1159,7 +1254,7 @@ const G = (() => {
       const nb = nearBelt(P.x, P.z, true);
       if (nb && nb.d < 4.5) { const t = .4, y0 = P.y + 1.2; launch(P.bag.pop(), P.x, y0, P.z, 'bag', new V3((nb.x - P.x) / t, (nb.y + .3 - y0 + .5 * GRAV * t * t) / t, (nb.z - P.z) / t)); dumpT = .13; A.play('throw'); }
     }
-    if (!P.top) updVac(dt); updCrabs(dt); updBelt(dt); updEvents(dt); updTornado(dt);
+    if (!P.top) updVac(dt); updCrabs(dt); updBelt(dt); updEvents(dt); updTornado(dt); updEnemies(dt); beamBurn(dt);
     // сытость
     S.hunger = Math.max(0, S.hunger - dt * .2);
     if (S.hunger < 35 && S.food > 0) { S.food--; S.hunger += 40; UI.toast('🍖 Перекусил из припасов. Осталось: ' + S.food); }
@@ -1193,7 +1288,7 @@ const G = (() => {
   window.addEventListener('pagehide', save); document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
 
   return {
-    init, get S() { return S; }, C, P, input, buy, kindle, canSee, action, goHome, save, rebirth, wipe, calc, senseTarget, lookInfo, touch, partsIn, goTop, goDown, startTornado, get tor() { return tor; }, get forges() { return forges; }, beltCost, beltSegs, beltStart, beltStop, beltPlace, beltRemove, beltReverse, get beltFlip() { return beltFlip; }, set beltFlip(v) { beltFlip = v; }, get beltOk() { return segs.filter(g => g.ok).length; }, get segs() { return segs; }, get beltItems() { return beltItems; },
+    init, get S() { return S; }, C, P, input, buy, kindle, canSee, action, goHome, save, rebirth, wipe, calc, senseTarget, lookInfo, touch, partsIn, get enemies() { return enemies; }, spawnEnemy, goTop, goDown, startTornado, get tor() { return tor; }, get forges() { return forges; }, beltCost, beltSegs, beltStart, beltStop, beltPlace, beltRemove, beltReverse, get beltFlip() { return beltFlip; }, set beltFlip(v) { beltFlip = v; }, get beltOk() { return segs.filter(g => g.ok).length; }, get segs() { return segs; }, get beltItems() { return beltItems; },
     start() { running = true; A.unlock(); A.set(S.opt.snd); }, get running() { return running; }, get rate() { return rate; }, get combo() { return combo; },
     get ending() { return ending; }, project(p) { tv.set(p.x, p.y, p.z).project(camera); return tv.z > 1 ? null : { x: (tv.x + 1) / 2 * window.innerWidth, y: (1 - tv.y) / 2 * window.innerHeight }; },
     HP, _dbg: { inst, specials, crabs, dyn, takeSpecial, sim(n, dt) { for (let i = 0; i < n; i++) { time += dt; step(dt); updDyn(dt); updFire(dt); } }, get camera() { return camera; }, get ev() { return ev; } }
