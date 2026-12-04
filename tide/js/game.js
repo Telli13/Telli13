@@ -123,7 +123,7 @@ const G = (() => {
     const atlas = M.atlas(), mk = () => new T.MeshPhongMaterial({ vertexColors: true, map: atlas, shininess: 28, specular: 0x2a2a2a });
     itemMat = mk(); decorMat = mk(); decorMat.shininess = 8; decorMat.specular.set(0x111111);
     rarMats = D.RAR.map((r, i) => { const m = mk(); m.color.setRGB(...r.color); if (i) { m.shininess = 90; m.specular.set(i == 1 ? 0xffe9a0 : 0xd0a0ff); } return m; });
-    buildSky(); buildTerrain(); buildLighthouse(); buildDecor(); buildItems(); buildSpecials(); buildPosts(); buildFx(); buildHands(); buildTop(); buildTornado(); beltInit();
+    buildSky(); buildTerrain(); buildLighthouse(); buildDecor(); buildItems(); buildSpecials(); buildPosts(); buildFx(); buildHands(); buildTop(); buildTornado(); buildWave(); buildHeli(); beltInit();
     wallR = C.lit; syncCrabs();
     P.yaw = Math.atan2(-(HP.x - P.x), -(HP.z - P.z)) - .5;
     resize(); window.addEventListener('resize', resize);
@@ -547,6 +547,7 @@ const G = (() => {
     if (S.hp <= 0) {                                             // потерял сознание — очнулся у маяка
       const lost = S.light * .3; S.light -= lost; S.hp = 60; P.bag.length = 0; P.held = null; showHeld(); P.x = 5.5; P.z = 4.5; P.back = null;
       enemies.forEach(e => { e.st = 2; e.t = 0; });
+      if (heli.st) { heli.st = 0; heli.g.visible = false; S.light += HELI_COST / 2; UI.toast('Вертолёт улетел без тебя. Половина платы вернулась'); }
       UI.popup('💀', 'Ты потерял сознание', 'Крабы-носильщики дотащили тебя до маяка. Мешок остался на дне.', lost >= 1 ? 'Потеряно ' + D.fmt(lost) + ' ✦' : '');
     }
   }
@@ -556,11 +557,12 @@ const G = (() => {
     if (hurtT > 10 && S.hp < 100) S.hp = Math.min(100, S.hp + dt * 1.5);
     const pr = Math.hypot(P.x, P.z), zi = zoneAt(pr), dark = pr > C.lit, calm = S.st.time < 150 || S.st.burned < 5;
     // появление: чем дальше от маяка, темнее и позже — тем чаще
-    spawnT -= dt * (1 + zi * .6 + nightK * 1.6 + (dark ? 1 : 0));
-    const cap = Math.min(9, 2 + zi + Math.round(nightK * 2) + (dark ? 2 : 0));
-    if (spawnT <= 0 && !calm && !P.cap && !P.fly) {
+    const siege = heli.st > 0;                                    // пока летит вертолёт, твари лезут отовсюду
+    spawnT -= dt * (siege ? 5 : 1 + zi * .6 + nightK * 1.6 + (dark ? 1 : 0));
+    const cap = siege ? 12 : Math.min(9, 2 + zi + Math.round(nightK * 2) + (dark ? 2 : 0));
+    if (spawnT <= 0 && (!calm || siege) && !P.cap && !P.fly) {
       spawnT = 9;
-      if (enemies.length < cap && (P.top ? nightK > .2 : pr > 18)) {
+      if (enemies.length < cap && (siege || (P.top ? nightK > .2 : pr > 18))) {
         const a = Math.random() * 6.283, d = P.top ? 20 + Math.random() * 16 : 13 + Math.random() * 7; let x = (P.top ? 0 : P.x) + Math.cos(a) * d, z = (P.top ? 0 : P.z) + Math.sin(a) * d;
         const r = Math.hypot(x, z);
         if (r > 17 && r < D.WORLD_R - 3 && !colliders.some(c => (c.x - x) ** 2 + (c.z - z) ** 2 < (c.r + 1) ** 2)) {
@@ -580,7 +582,7 @@ const G = (() => {
         if (d > 1.5) {
           e.x += dx / d * E.sp * dt; e.z += dz / d * E.sp * dt;
           for (const o of colliders) { const ox = e.x - o.x, oz = e.z - o.z, od = Math.hypot(ox, oz) || 1, R = o.r + .6; if (od < R) { e.x = o.x + ox / od * R - oz / od * dt * 3; e.z = o.z + oz / od * R + ox / od * dt * 3; } }
-          const r = Math.hypot(e.x, e.z); if (r < 15) { e.x *= 15 / r; e.z *= 15 / r; }       // к огню у маяка не подходят
+          const r = Math.hypot(e.x, e.z); if (r < 15 && !heli.st) { e.x *= 15 / r; e.z *= 15 / r; }       // к огню у маяка не подходят
           e.g.rotation.y = Math.atan2(dx, dz);
         } else if (!P.top && !P.cap && !P.fly && (e.hitT -= dt) <= 0) { e.hitT = 1.3; hurtPlayer(E.dmg * (1 + zoneAt(Math.hypot(e.x, e.z)) * .3)); e.lunge = .25; }
         if (C.gun && !P.top) { const vx = e.x - cx, vy = e.y + .8 - cy, vz = e.z - cz, L = Math.hypot(vx, vy, vz), c = (vx * fx + vy * fy + vz * fz) / L; if (L < 22 && c > ad) { ad = c; aim = e; } }
@@ -636,6 +638,8 @@ const G = (() => {
       setTimeout(() => UI.toast(S.calls % 5 ? 'Никто не берёт трубку.' : 'Никто не берёт трубку… но в ней слышен шум моря.'), 4200);
     });
     dev('Radio', .46, .3, 'Радио — прогноз', () => {
+      if (tsu.st === 1) { UI.toast('Радио орёт: «ЦУНАМИ! Всем на возвышенность!»'); return; }
+      if (!tor.on && tsu.next < tor.next) { UI.toast('Сквозь помехи: «…сильная волна ожидается через ' + Math.max(1, Math.ceil(tsu.next / 60)) + ' мин…»'); return; }
       const m = Math.max(0, Math.ceil(tor.next / 60));
       UI.toast(tor.on ? 'Сквозь треск: «…смерч идёт ' + (tor.near ? 'прямо на маяк' : 'стороной') + '…»' : 'Сквозь помехи: «…смерч ожидается через ' + (m <= 1 ? 'минуту' : m + ' мин') + '…»');
     }, Math.PI);
@@ -650,7 +654,7 @@ const G = (() => {
         ['Артефакты', S.arts.length + ' / ' + D.ARTS.length], ['Письма', S.letters.length + ' / ' + D.LETTERS.length], ['Крабы · секций ленты', S.up.crab + ' · ' + beltSegs()],
         ['На дне', Math.floor(S.st.time / 60) + ' мин']],
       [[q[S.quest] ? '▶ ' + q[S.quest][0] : 'Все задания выполнены', ''], [q[S.quest + 1] ? '· ' + q[S.quest + 1][0] : '', ''], [q[S.quest + 2] ? '· ' + q[S.quest + 2][0] : '', ''],
-        ['Дальние горны', S.posts.length + ' / 3'], ['Сытость', Math.round(S.hunger) + '%  припасы ' + S.food], ['Здоровье · аптечка', Math.round(S.hp) + '% · ' + S.meds + ' шт.'], ['Тварей побеждено', S.kills],
+        ['Дальние горны', S.posts.length + ' / 3'], ['Сытость', Math.round(S.hunger) + '%  припасы ' + S.food], ['Здоровье · аптечка', Math.round(S.hp) + '% · ' + S.meds + ' шт.'], ['Тварей побеждено', S.kills], ['Вертолёт', heli.st === 1 ? 'летит' : heli.st === 2 ? 'ждёт у маяка!' : S.lh >= 3 ? 'можно вызвать' : 'нужен маяк 3 ур.'],
         ['До маяка', S.lh < 8 ? f(Math.max(0, D.LH_COST[S.lh] - S.light)) + ' ✦' : 'горит в полную силу']]];
     boards.forEach((b, i) => {
       const x = b.c.getContext('2d'); x.fillStyle = '#0e1c2a'; x.fillRect(0, 0, 512, 360); x.strokeStyle = '#e8b85a'; x.lineWidth = 4; x.strokeRect(8, 8, 496, 344);
@@ -714,6 +718,7 @@ const G = (() => {
   }
   function updFly(dt) {
     const f = P.fly; f.vy -= GRAV * dt; P.x += f.vx * dt; P.y += f.vy * dt; P.z += f.vz * dt; P.yaw += 1.2 * dt; shake = .08;
+    { const r = Math.hypot(P.x, P.z); if (r > D.WORLD_R - 2) { P.x *= (D.WORLD_R - 2) / r; P.z *= (D.WORLD_R - 2) / r; } if (r < 5) { P.x += 5; } }
     if (f.vy < 0 && P.y <= groundH(P.x, P.z)) {
       P.fly = null; P.y = groundH(P.x, P.z); shake = .5; A.play('thud');
       for (const o of colliders) { const ox = P.x - o.x, oz = P.z - o.z, od = Math.hypot(ox, oz) || 1, R = o.r + .6; if (od < R) { P.x = o.x + ox / od * R; P.z = o.z + oz / od * R; } }
@@ -721,7 +726,7 @@ const G = (() => {
     }
   }
   function updTornado(dt) {
-    stormK = lerp(stormK, tor.on ? (tor.near ? .85 : .45) : 0, Math.min(1, dt * .6)); sky.material.uniforms.storm.value = stormK;
+    stormK = lerp(stormK, tsu.st === 1 || tsu.st === 2 ? .9 : tor.on ? (tor.near ? .85 : .45) : 0, Math.min(1, dt * .6)); sky.material.uniforms.storm.value = stormK;
     shake = Math.max(0, shake - dt * 2);
     if (!tor.on) { if (S.st.burned >= 3) tor.next -= dt; if (tor.next <= 0) startTornado(); A.wind(0); return; }
     tor.t += dt; tor.x += tor.vx * dt; tor.z += tor.vz * dt;
@@ -1100,7 +1105,7 @@ const G = (() => {
 
   // ---------- события ----------
   function updEvents(dt) {
-    if (ev.type) { ev.t -= dt; if (ev.t <= 0) { ev.type = null; UI.eventBar(null); } else UI.eventBar(ev); return; }
+    if (ev.type) { ev.t -= dt; if (ev.t <= 0) ev.type = null; return; }
     ev.next -= dt; if (ev.next > 0 || S.st.burned < 5) return;
     ev.next = 80 + Math.random() * 50; const k = Math.random();
     if (k < .34) { ev.type = 'glow'; ev.t = ev.dur = 30; ev.name = '🌟 Сияние: весь свет ×2'; UI.banner('Сияние!', '30 секунд горн даёт двойной свет'); }
@@ -1125,6 +1130,94 @@ const G = (() => {
     S.heartDone = true; save(); ending = .001; water.visible = true; A.play('level'); UI.ending();
     burst(HP.x, HP.y + 3, HP.z, 200, 0x7ffff0);
   }
+  // ---------- цунами ----------
+  const tsu = { st: 0, t: 0, next: 300, pos: 0, dx: 1, dz: 0, hit: false }; let waveG, sheetT = 0;
+  function startTsunami() {
+    if (tsu.st) return; const a = Math.random() * 6.283; tsu.st = 1; tsu.t = 45; tsu.dx = Math.cos(a); tsu.dz = Math.sin(a); tsu.hit = false;
+    UI.banner('ЦУНАМИ!', 'Через 45 секунд придёт волна. Беги на маяк — наверху безопасно'); A.play('level');
+  }
+  function scatterFinds(n) {                                     // волна приносит новые находки, в том числе к самому маяку
+    while (dead.length) { const it = dead.shift().it; it.rar = rollRar(Math.random); addItem(it); }
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * 6.283, r = Math.sqrt(lerp(14 * 14, (D.WORLD_R - 4) ** 2, Math.random())), x = Math.cos(a) * r, z = Math.sin(a) * r, zi = zoneAt(r);
+      if (colliders.some(c => (c.x - x) ** 2 + (c.z - z) ** 2 < (c.r + .6) ** 2)) continue;
+      const W = D.ZONES[zi].w, ks = Object.keys(W); let k = Math.random() * ks.reduce((q, t) => q + W[t], 0), t = ks[0]; for (const id of ks) { k -= W[id]; if (k <= 0) { t = id; break; } }
+      addItem({ t, x, z, ry: Math.random() * 6, rx: (Math.random() - .5), rz: (Math.random() - .5), s: 1.05 + Math.random() * .5, rar: rollRar(Math.random), zone: zi, home: false, tint: .85 + Math.random() * .25 });
+    }
+  }
+  function updTsunami(dt) {
+    if (sheetT > 0 && !ending) { sheetT -= dt; water.visible = sheetT > 0; water.position.y = lerp(-7, .5, clamp(sheetT / 12, 0, 1)); }
+    if (tsu.st === 0) { if (S.st.burned >= 5 && !heli.st) tsu.next -= dt; if (tsu.next <= 0) startTsunami(); return; }
+    if (tsu.st === 1) { if ((tsu.t -= dt) <= 0) { tsu.st = 2; tsu.pos = -230; waveG.visible = true; A.play('level'); } return; }
+    tsu.pos += 26 * dt; waveG.position.set(tsu.dx * tsu.pos, 0, tsu.dz * tsu.pos); waveG.rotation.y = Math.atan2(tsu.dx, tsu.dz);
+    A.wind(clamp(1 - Math.abs(tsu.pos - (P.x * tsu.dx + P.z * tsu.dz)) / 120, .2, 1)); shake = Math.max(shake, .05);
+    for (const e of enemies) if (e.st === 1 && e.x * tsu.dx + e.z * tsu.dz < tsu.pos) { e.st = 2; e.t = 0; }
+    for (let k = beltItems.length - 1; k >= 0; k--) { const b = beltItems[k]; if (b.m.position.x * tsu.dx + b.m.position.z * tsu.dz < tsu.pos) { scene.remove(b.m); beltItems.splice(k, 1); } }
+    if (!tsu.hit && tsu.pos >= P.x * tsu.dx + P.z * tsu.dz) {
+      tsu.hit = true;
+      if (P.top) UI.toast('Волна прошла под тобой. Наверху сухо');
+      else if (!P.cap && !P.fly) {                                 // смыло: урон, мешок вытряхнуло, унесло по ходу волны
+        const drop = P.bag.splice(0); if (P.held && P.held.t !== 'heart') { drop.push(P.held); P.held = null; showHeld(); }
+        drop.forEach(info => launch(info, P.x, P.y + 1.5, P.z, 'hand', new V3(tsu.dx * 14 + (Math.random() - .5) * 10, 5 + Math.random() * 5, tsu.dz * 14 + (Math.random() - .5) * 10)));
+        P.fly = { vx: tsu.dx * 17, vz: tsu.dz * 17, vy: 11 }; UI.banner('Тебя смыло волной!', 'В следующий раз прячься на маяке'); hurtPlayer(35);
+      }
+    }
+    if (tsu.pos > 230) {
+      tsu.st = 0; tsu.next = 330 + Math.random() * 160; waveG.visible = false; sheetT = 12; A.wind(0);
+      let gone = 0; for (let i = segs.length - 1; i >= 0; i--) if (Math.random() < (segs[i].ok ? .08 : .25)) { scene.remove(segs[i].g); S.belt.splice(S.belt.indexOf(segs[i].b), 1); segs.splice(i, 1); gone++; }
+      if (gone) beltLinks();
+      scatterFinds(S.opt.q ? 220 : 110); save();
+      UI.banner('Волна ушла', 'Дно завалено новыми находками' + (gone ? ' · смыло секций ленты: ' + gone : ''));
+    }
+  }
+  function buildWave() {
+    waveG = new T.Group(); waveG.visible = false; scene.add(waveG);
+    const wm = new T.MeshLambertMaterial({ color: 0x1f8f9e, transparent: true, opacity: .9 }), fm = new T.MeshBasicMaterial({ color: 0xeafcff, transparent: true, opacity: .9 });
+    const body = new T.Mesh(new T.CylinderGeometry(9, 9, 460, 12, 1, false, 0, Math.PI), wm); body.rotation.z = Math.PI / 2; body.position.set(0, -3, -5); waveG.add(body);
+    const foam = new T.Mesh(new T.CylinderGeometry(1.6, 1.6, 460, 8), fm); foam.rotation.z = Math.PI / 2; foam.position.set(0, 6.2, 1.5); waveG.add(foam);
+    const back = new T.Mesh(new T.BoxGeometry(460, 4, 60), wm); back.position.set(0, -.5, -34); waveG.add(back);
+  }
+
+  // ---------- вертолёт: спасение ----------
+  const HELI_COST = 40000, HELI_WAIT = 120, HOV = { x: 9, y: 16.5, z: 13 }, heli = { st: 0, t: 0, g: null, rot: null }; let endMode = '';
+  function buildHeli() {
+    const g = new T.Group(), P_ = M.P;
+    g.add(new T.Mesh(M.merge([P_(M.sph(1, 14, 10), 0xd9482f, 0, 0, [2.6, 1.5, 1.5]), P_(M.sph(1, 12, 8), 0x9fd8e8, [1.3, .25, 0], 0, [1.3, 1.0, 1.25]),
+      P_(M.cyl(.18, .4, 5.2, 8), 0xd9482f, [-4.4, .4, 0], [0, 0, Math.PI / 2]), P_(M.box(.1, 1.5, .5), 0xf4efe2, [-6.8, 1.0, 0]), P_(M.cyl(.25, .25, .7, 8), 0x4a4f58, [0, 1.75, 0]),
+      P_(M.box(4, .12, .16), 0x4a4f58, [0, -1.9, 1.1]), P_(M.box(4, .12, .16), 0x4a4f58, [0, -1.9, -1.1]),
+      ...[-1, 1].flatMap(x => [-1, 1].map(z => P_(M.cyl(.05, .05, .9, 5), 0x4a4f58, [x * 1.2, -1.5, z * 1.0], [z * .3, 0, 0]))),
+      P_(M.box(1.2, .5, .06), 0xf4efe2, [-.4, .1, 1.5])], false), decorMat));
+    heli.rot = new T.Mesh(M.merge([P_(M.box(11, .06, .5), 0x30343a, 0, 0, 1), P_(M.box(.5, .06, 11), 0x30343a, 0, 0, 1)], false), decorMat); heli.rot.position.y = 2.15; g.add(heli.rot);
+    const lad = [P_(M.cyl(.04, .04, 14, 5), 0xd2b877, [0, -9, .3]), P_(M.cyl(.04, .04, 14, 5), 0xd2b877, [0, -9, -.3])];
+    for (let i = 0; i < 16; i++) lad.push(P_(M.cyl(.035, .035, .6, 5), 0x9a6436, [0, -2.6 - i * .85, 0], [Math.PI / 2, 0, 0]));
+    heli.lad = new T.Mesh(M.merge(lad, false), decorMat); g.add(heli.lad);
+    g.visible = false; scene.add(g); heli.g = g;
+  }
+  function callHeli() {
+    if (heli.st) return 'Вертолёт уже летит';
+    if (S.lh < 3) return 'Радио достаёт до спасателей только с 3-го уровня маяка';
+    if (S.light < HELI_COST) return 'Не хватает света: нужно ' + D.fmt(HELI_COST) + ' ✦';
+    S.light -= HELI_COST; heli.st = 1; heli.t = HELI_WAIT; spawnT = 0; A.play('level'); save();
+    UI.banner('Вертолёт вызван!', 'Он будет через 2 минуты. Твари слышат сигнал и идут к маяку'); return true;
+  }
+  function updHeli(dt) {
+    if (!heli.st) return; const g = heli.g; heli.t -= dt; heli.rot.rotation.y += dt * 28;
+    if (heli.st === 1) {
+      const k = sm(clamp(1 - heli.t / 14, 0, 1)); g.visible = heli.t < 14;                  // последние секунды — подлёт
+      g.position.set(lerp(190, HOV.x, k), lerp(70, HOV.y, k), lerp(150, HOV.z, k)); g.rotation.y = -2.2;
+      if (heli.t <= 0) { heli.st = 2; heli.t = 60; UI.banner('Вертолёт на месте!', 'Беги к лестнице у маяка и хватайся'); A.play('art'); }
+    } else {
+      g.position.set(HOV.x + Math.sin(time * .8) * .25, HOV.y + Math.sin(time * 1.3) * .3, HOV.z); heli.lad.rotation.z = Math.sin(time * 1.6) * .04;
+      if (!P.top && !P.cap && !P.fly && Math.hypot(P.x - HOV.x, P.z - HOV.z) < 2.3) { escape(); return; }
+      if (heli.t <= 0) { heli.st = 0; g.visible = false; S.light += HELI_COST / 2; UI.banner('Вертолёт улетел', 'Ты не успел. Половина платы вернулась'); }
+    }
+    if (Math.random() < dt * 8) A.play('rotor');
+  }
+  function escape() {
+    S.escaped = true; save(); endMode = 'heli'; ending = .001; enemies.forEach(e => { e.st = 2; e.t = 0; }); A.play('level');
+    UI.ending(['Ты вцепился в лестницу.', 'Песок, корабли и маяк уходят вниз.', 'Крабы-носильщики смотрят вслед.', 'Огонь внизу всё ещё горит. Кто-нибудь его найдёт.'], 'Ты выбрался');
+  }
+
   function rebirth() {
     const keep = { door: false, arts: S.arts, letters: S.letters, chests: S.chests, bottles: S.bottles, opt: S.opt, pearls: S.pearls + 1 + Math.floor(S.arts.length / 5), runs: S.runs + 1 };
     S = Object.assign(fresh(), keep); for (const id in D.UP) S.up[id] = 0; save(); location.reload();
@@ -1205,7 +1298,10 @@ const G = (() => {
     requestAnimationFrame(loop);
     const dt = Math.min(.05, (now - lastT) / 1000 || 0); lastT = now; time += dt;
     if (running && !ending) step(dt);
-    if (ending) {
+    if (ending && endMode === 'heli') {
+      ending += dt; const g = heli.g; g.position.y += dt * 2.6; g.position.x += dt * 5; g.position.z += dt * 3.5; heli.rot.rotation.y += dt * 28;
+      camera.position.set(g.position.x - .6, g.position.y - 11, g.position.z); camera.lookAt(0, 14, 0); scene.fog.far = 210 + ending * 15;
+    } else if (ending) {
       ending += dt; water.position.y = lerp(-30, 2.5, sm(clamp(ending / 14, 0, 1)));
       const a = ending * .08 + 1; camera.position.set(Math.cos(a) * 9, 27 + ending * .15, Math.sin(a) * 9); camera.rotation.set(-.32, Math.atan2(Math.cos(a), Math.sin(a)) + 0, 0);
       camera.rotation.y = Math.atan2(camera.position.x, camera.position.z); wallR += dt * 30; scene.fog.far = 210 + ending * 20;
@@ -1254,7 +1350,7 @@ const G = (() => {
       const nb = nearBelt(P.x, P.z, true);
       if (nb && nb.d < 4.5) { const t = .4, y0 = P.y + 1.2; launch(P.bag.pop(), P.x, y0, P.z, 'bag', new V3((nb.x - P.x) / t, (nb.y + .3 - y0 + .5 * GRAV * t * t) / t, (nb.z - P.z) / t)); dumpT = .13; A.play('throw'); }
     }
-    if (!P.top) updVac(dt); updCrabs(dt); updBelt(dt); updEvents(dt); updTornado(dt); updEnemies(dt); beamBurn(dt);
+    if (!P.top) updVac(dt); updCrabs(dt); updBelt(dt); updEvents(dt); updTornado(dt); updEnemies(dt); beamBurn(dt); updTsunami(dt); updHeli(dt);
     // сытость
     S.hunger = Math.max(0, S.hunger - dt * .2);
     if (S.hunger < 35 && S.food > 0) { S.food--; S.hunger += 40; UI.toast('🍖 Перекусил из припасов. Осталось: ' + S.food); }
@@ -1269,6 +1365,9 @@ const G = (() => {
     // задания
     const q = D.QUESTS[S.quest];
     if (q && q[1](S)) { S.quest++; if (q[2]) gain(q[2] * (1 + S.pearls * .5), null); UI.questDone(q[0], q[2] * (1 + S.pearls * .5)); A.play('buy'); }
+    UI.eventBar(heli.st === 1 ? { name: '🚁 Вертолёт будет через ' + Math.ceil(heli.t) + ' с — держись!', t: heli.t, dur: HELI_WAIT }
+      : heli.st === 2 ? { name: '🚁 Вертолёт ждёт у маяка — хватайся за лестницу! ' + Math.ceil(heli.t) + ' с', t: heli.t, dur: 60 }
+      : tsu.st === 1 ? { name: '🌊 Цунами через ' + Math.ceil(tsu.t) + ' с — на маяк!', t: tsu.t, dur: 45 } : ev.type ? ev : null);
     saveT += dt; if (saveT > 8) { saveT = 0; save(); }
   }
   function senseTarget() {
@@ -1288,7 +1387,7 @@ const G = (() => {
   window.addEventListener('pagehide', save); document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
 
   return {
-    init, get S() { return S; }, C, P, input, buy, kindle, canSee, action, goHome, save, rebirth, wipe, calc, senseTarget, lookInfo, touch, partsIn, get enemies() { return enemies; }, spawnEnemy, goTop, goDown, startTornado, get tor() { return tor; }, get forges() { return forges; }, beltCost, beltSegs, beltStart, beltStop, beltPlace, beltRemove, beltReverse, get beltFlip() { return beltFlip; }, set beltFlip(v) { beltFlip = v; }, get beltOk() { return segs.filter(g => g.ok).length; }, get segs() { return segs; }, get beltItems() { return beltItems; },
+    init, get S() { return S; }, C, P, input, buy, kindle, canSee, action, goHome, save, rebirth, wipe, calc, senseTarget, lookInfo, touch, partsIn, callHeli, HELI_COST, get heli() { return heli; }, get tsu() { return tsu; }, startTsunami, get enemies() { return enemies; }, spawnEnemy, goTop, goDown, startTornado, get tor() { return tor; }, get forges() { return forges; }, beltCost, beltSegs, beltStart, beltStop, beltPlace, beltRemove, beltReverse, get beltFlip() { return beltFlip; }, set beltFlip(v) { beltFlip = v; }, get beltOk() { return segs.filter(g => g.ok).length; }, get segs() { return segs; }, get beltItems() { return beltItems; },
     start() { running = true; A.unlock(); A.set(S.opt.snd); }, get running() { return running; }, get rate() { return rate; }, get combo() { return combo; },
     get ending() { return ending; }, project(p) { tv.set(p.x, p.y, p.z).project(camera); return tv.z > 1 ? null : { x: (tv.x + 1) / 2 * window.innerWidth, y: (1 - tv.y) / 2 * window.innerHeight }; },
     HP, _dbg: { inst, specials, crabs, dyn, takeSpecial, sim(n, dt) { for (let i = 0; i < n; i++) { time += dt; step(dt); updDyn(dt); updFire(dt); } }, get camera() { return camera; }, get ev() { return ev; } }

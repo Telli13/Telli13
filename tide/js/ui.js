@@ -30,6 +30,7 @@ const UI = (() => {
     $('tabs').onclick = e => { const t = e.target.dataset.t; if (t) { tab = t; drawShop(); } };
     $('shopBody').onclick = e => {
       const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.id === 'heli') { const r = G.callHeli(); if (r === true) { toggle(null); return; } toast(r); return; }
       if (b.dataset.id === 'belt') { toggle(null); G.beltStart(); return; }
       if (b.dataset.id === 'beltRev') { toggle(null); G.beltReverse(); return; }
       if (b.dataset.id === 'beltDel') { toggle(null); G.beltRemove(); return; }
@@ -58,6 +59,12 @@ const UI = (() => {
       h += `<div class="card main ${can ? 'can' : ''}"><div class="hd"><span class="ic">🗼</span>Маяк: ${D.LH_NAMES[S.lh]}<span class="lv">${S.lh}/8</span></div>` +
         (S.lh < 8 ? `<p>Разожги огонь сильнее: свет достанет до ${D.LIT[S.lh + 1]} м, откроются новые улучшения${[1, 3, 5].includes(S.lh) ? ' и <b>находки в следующей зоне подорожают</b>' : ''}.</p><button data-id="lh">Разжечь — ${D.fmt(c)} ✦</button>`
           : `<p>Огонь горит в полную силу. ${S.heartDone ? 'Море вернулось.' : 'Найди Сердце моря на краю бездны — иди на столб света.'}</p>`) + '</div>';
+    }
+    if (tab === 'fire') {
+      const hs = G.heli.st, can = !hs && S.lh >= 3 && S.light >= G.HELI_COST;
+      h += `<div class="card main ${can ? 'can' : ''}"><div class="hd"><span class="ic">🚁</span>Спасательный вертолёт<span class="lv">выход из игры победой</span></div>
+        <p>Вызови вертолёт и продержись 2 минуты: на сигнал к маяку полезут твари. Когда он прилетит — добеги до лестницы у маяка и хватайся. Не успел за минуту или потерял сознание — он улетит, вернётся половина платы.</p>
+        <button data-id="heli">${hs ? 'Уже летит' : S.lh < 3 ? 'Нужен 3-й уровень маяка' : 'Вызвать — ' + D.fmt(G.HELI_COST) + ' ✦'}</button></div>`;
     }
     if (tab === 'belt') {
       const n = G.beltSegs(), c = G.beltCost(), can = S.lh >= 1 && n < 30 && S.light >= c;
@@ -164,14 +171,15 @@ const UI = (() => {
 
   // ---------- финал ----------
   const END = ['Огонь не сжёг Сердце. Он его разбудил.', 'Сначала вернулся звук.', 'Потом — вода.', 'Крабы успели на камни. Киты в долине вздохнули и поплыли.', 'Маяк горит. Море знает дорогу домой.'];
-  function ending() { $('hud').classList.add('hide'); toggle(null); $('end').classList.remove('hide'); endT = 0; endStage = -1; }
+  let endLines = END, endTitle = 'Отлив окончен';
+  function ending(lines, title) { if (lines) { endLines = lines; endTitle = title; } $('hud').classList.add('hide'); toggle(null); $('end').classList.remove('hide'); endT = 0; endStage = -1; }
   function endFrame(dt) {
     endT += dt; const st = Math.floor(endT / 3.6);
-    if (st !== endStage && st < END.length) { endStage = st; $('endText').textContent = END[st]; }
-    if (st >= END.length && endStage !== 99) {
+    if (st !== endStage && st < endLines.length) { endStage = st; $('endText').textContent = endLines[st]; }
+    if (st >= endLines.length && endStage !== 99) {
       endStage = 99; const S = G.S, pearls = 1 + Math.floor(S.arts.length / 5);
       $('endBox').classList.remove('hide');
-      $('endBox').innerHTML = `<h2>Отлив окончен</h2>Время на дне: ${Math.floor(S.st.time / 60)} мин · сожжено находок: ${S.st.burned}<br>Артефакты: ${S.arts.length}/${D.ARTS.length} · письма: ${S.letters.length}/${D.LETTERS.length}<br><br>
+      $('endBox').innerHTML = `<h2>${endTitle}</h2>Время на дне: ${Math.floor(S.st.time / 60)} мин · сожжено находок: ${S.st.burned}<br>Артефакты: ${S.arts.length}/${D.ARTS.length} · письма: ${S.letters.length}/${D.LETTERS.length}<br><br>
         Море оставило тебе <b style="color:#7ff0e0">${pearls} жемч.</b> — каждая навсегда даёт +50% света.<br>Артефакты и письма останутся с тобой.<br><button class="big" id="reb">Новый отлив</button>`;
       $('reb').onclick = () => G.rebirth();
     }
