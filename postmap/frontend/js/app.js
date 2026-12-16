@@ -143,7 +143,8 @@ function nearestBlock(u) {
   if (!u) return '';
   return `<div class="nearest"><div class="nlabel">${esc(u.label || t('kind.' + (u.kind || 'other')))}</div>
     <div class="nbig ${urgency(u.date)}">${esc(fmtDate(u.date, { day: '2-digit', month: '2-digit' }))}${u.time ? ` <span style="font-size:.5em">${esc(u.time)}</span>` : ''}</div>
-    <div class="nwhat">${esc(u.sender)}</div></div>`;
+    <div class="nwhat">${esc(u.sender)}</div>
+    <button class="iconbtn ncal" data-upcal="0" aria-label="${esc(t('cal.add'))}">${icon('calendar', 18)}</button></div>`;
 }
 function deadlineChip(d) {
   const cls = urgency(d.date);
@@ -261,7 +262,7 @@ const views = {
       ${review.length ? `<h2 class="section">${esc(t('home.review'))} · ${review.length}</h2>${review.map((l) => askBlock(l, { compact: true })).join('')}` : ''}
       ${errors.length ? `<h2 class="section">${esc(t('home.errors'))}</h2><div class="list">${errors.map(letterCard).join('')}</div>` : ''}
       ${next.length ? `<h2 class="section">${esc(t('home.upcoming'))} <a href="#/upcoming">${esc(t('home.allUpcoming'))}</a></h2>
-        <div class="panel tile-dark">${nearestBlock(next[0])}${next.map((u, i) => upcomingItem(u, i)).join('')}</div>` : ''}
+        <div class="panel tile-dark">${nearestBlock(next[0])}${next.slice(1).map((u, i) => upcomingItem(u, i + 1)).join('')}</div>` : ''}
       <h2 class="section">${esc(t('home.folders'))}</h2>
       <div class="folders">${state.folders.map((f) => `<a class="folder" href="#/folder/${f.id}" style="${cssC(f)};text-decoration:none;color:inherit">
           <div class="fi">${icon(f.icon, 22)}</div><div><div class="fn">${esc(f.name)}</div>
@@ -748,6 +749,13 @@ async function render() {
   render.last = name;
   try {
     await view(name === 'search' ? new URLSearchParams(query).get('q') || '' : parts[1]);
+    // плитки «вырастают» только при переходе на экран, а не при каждом обновлении после действия
+    if (render.enter) {
+      render.enter = false;
+      $view.classList.add('enter');
+      clearTimeout(render.enterTimer);
+      render.enterTimer = setTimeout(() => $view.classList.remove('enter'), 500);
+    }
     if (render.scrollTop !== name) { window.scrollTo(0, 0); render.scrollTop = name; }
     if (render.checkShare && auth.token) { render.checkShare = false; openShared(); }
   } catch (e) {
@@ -757,7 +765,8 @@ async function render() {
     $view.querySelector('[data-reload]').onclick = () => location.reload();
   }
 }
-window.addEventListener('hashchange', () => { render.scrollTop = null; render(); });
+render.enter = true; // первый показ
+window.addEventListener('hashchange', () => { render.scrollTop = null; render.enter = true; render(); });
 
 async function signedIn(r) {
   auth.token = r.token;
