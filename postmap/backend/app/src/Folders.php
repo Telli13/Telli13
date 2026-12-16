@@ -16,7 +16,7 @@ final class Folders
         foreach (I18n::DEFAULT_FOLDERS as $key => $f) {
             Db::exec(
                 'INSERT INTO folders (user_id, key_name, name, description, color, icon, sort) VALUES (?,?,?,?,?,?,?)',
-                [$uid, $key, I18n::folderName($key, $user['lang'] ?? 'ru'), $f[5], $f[3], $f[4], $sort += 10]
+                [$uid, $key, I18n::folderName($key, $user['lang'] ?? I18n::DEFAULT), $f['ai'], $f['color'], $f['icon'], $sort += 10]
             );
         }
     }

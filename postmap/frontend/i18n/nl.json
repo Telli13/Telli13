@@ -76,7 +76,7 @@
   "cal.add": "In agenda",
   "cal.google": "Google Agenda",
   "cal.ics": ".ics-bestand (elke agenda)",
-  "cal.choose": "Wat wilt u aan de agenda toevoegen?",
+  "cal.choose": "Wat wil je aan de agenda toevoegen?",
   "kind.payment": "Betalen",
   "kind.response": "Reageren",
   "kind.other": "Termijn",
@@ -170,7 +170,7 @@
   "err.ai_blocked": "De AI weigerde deze brief te lezen (veiligheidsfilter van Google). Probeer een andere foto.",
   "err.ai_truncated": "Het antwoord van de AI werd afgebroken — de brief is te lang. Probeer opnieuw of met minder pagina’s.",
   "err.ai_interrupted": "Het lezen is onderbroken (server te traag of geheugen vol). Tik op „Opnieuw”.",
-  "err.already_set_up": "De app is al ingesteld. Log in met uw wachtwoord.",
+  "err.already_set_up": "De app is al ingesteld. Log in met je wachtwoord.",
   "err.bad_input": "De server kreeg ongeldige gegevens.",
   "err.bad_json": "De server kreeg ongeldige gegevens.",
   "err.bad_path": "Bestand niet gevonden.",
@@ -189,5 +189,9 @@
   "viewer.pdfHint": "Deze pdf kan hier niet worden getoond. Download hem of open hem via „Delen”.",
   "viewer.page": "Pagina {n} van {total}",
   "viewer.prev": "Vorige pagina",
-  "viewer.next": "Volgende pagina"
+  "viewer.next": "Volgende pagina",
+  "letter.writtenIn": "Brief in het {language}",
+  "letter.translate": "Uitleg vertalen naar {language}",
+  "letter.translating": "Uitleg wordt vertaald…",
+  "err.nothing_to_translate": "Er is niets om te vertalen."
 }

@@ -191,5 +191,9 @@
   "viewer.pdfHint": "PDF нельзя показать прямо здесь. Скачайте его или откройте через «Поделиться».",
   "viewer.page": "Стр. {n} из {total}",
   "viewer.prev": "Предыдущая страница",
-  "viewer.next": "Следующая страница"
+  "viewer.next": "Следующая страница",
+  "letter.writtenIn": "Письмо: {language}",
+  "letter.translate": "Перевести объяснение: {language}",
+  "letter.translating": "Перевожу объяснение…",
+  "err.nothing_to_translate": "Здесь нечего переводить."
 }

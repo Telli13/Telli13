@@ -25,7 +25,7 @@ final class Auth
         self::attemptOk($attempt);
         $password = (string)Http::str($b, 'password', 1000);
         if (mb_strlen($password) < 8) throw new ApiError(422, 'password_too_short');
-        $lang = in_array($b['lang'] ?? '', I18n::LANGS, true) ? $b['lang'] : 'ru';
+        $lang = I18n::valid($b['lang'] ?? null) ? $b['lang'] : I18n::DEFAULT;
         $uid = Db::insert(
             'INSERT INTO users (name, password_hash, lang) VALUES (?, ?, ?)',
             [Http::str($b, 'name', 100) ?? '', password_hash($password, PASSWORD_DEFAULT), $lang]

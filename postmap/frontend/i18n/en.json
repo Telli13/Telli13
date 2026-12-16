@@ -189,5 +189,9 @@
   "viewer.pdfHint": "This PDF can’t be shown here. Download it or open it via “Share”.",
   "viewer.page": "Page {n} of {total}",
   "viewer.prev": "Previous page",
-  "viewer.next": "Next page"
+  "viewer.next": "Next page",
+  "letter.writtenIn": "Letter in {language}",
+  "letter.translate": "Translate explanation into {language}",
+  "letter.translating": "Translating the explanation…",
+  "err.nothing_to_translate": "There is nothing to translate."
 }

@@ -58,7 +58,7 @@ final class App
             case 'GET /me': Http::json(Auth::publicUser($uid));
             case 'PATCH /me':
                 $b = Http::body();
-                if (isset($b['lang']) && is_string($b['lang']) && in_array($b['lang'], I18n::LANGS, true)) {
+                if (I18n::valid($b['lang'] ?? null)) {
                     Db::exec('UPDATE users SET lang = ? WHERE id = ?', [$b['lang'], $uid]);
                     // стандартные папки переименовываются на новом языке
                     foreach (Db::all('SELECT id, key_name FROM folders WHERE user_id = ? AND key_name IS NOT NULL', [$uid]) as $f) {
@@ -81,6 +81,7 @@ final class App
             case 'PATCH /letters/:id': Http::json(Letters::update($uid, $id, Http::body()));
             case 'DELETE /letters/:id': Letters::delete($uid, $id); Http::json(['ok' => true]);
             case 'POST /letters/:id/analyze': Http::json(Letters::analyze($uid, $id));
+            case 'POST /letters/:id/translate': Http::json(Letters::translate($uid, $id));
 
             case 'GET /files/:id': Storage::stream($uid, $id);
             case 'GET /upcoming': Http::json(Letters::upcoming($uid));

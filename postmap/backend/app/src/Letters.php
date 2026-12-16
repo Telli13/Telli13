@@ -40,11 +40,11 @@ final class Letters
     /** Отдаёт письмо ИИ, применяет правила пользователя, решает: положить сразу или спросить. */
     public static function analyze(int $uid, int $lid): array
     {
-        self::row($uid, $lid);
+        $before = self::row($uid, $lid);
         if (function_exists('set_time_limit')) @set_time_limit(180);
         ignore_user_abort(true);
         self::guard($uid, $lid);
-        $user = Db::one('SELECT lang FROM users WHERE id = ?', [$uid]);
+        $lang = self::userLang($uid);
         $folders = Db::all('SELECT * FROM folders WHERE user_id = ? ORDER BY sort, id', [$uid]);
         $refFolders = array_map(fn($f) => [
             'ref' => 'f' . $f['id'], 'key' => $f['key_name'], 'name' => $f['name'], 'description' => $f['description'],
@@ -55,7 +55,7 @@ final class Letters
             Db::all('SELECT * FROM letter_files WHERE letter_id = ? ORDER BY page_no', [$lid]));
 
         try {
-            $ai = Gemini::analyze($files, $refFolders, $examples, $user['lang'] ?? 'ru');
+            $ai = Gemini::analyze($files, $refFolders, $examples, $lang);
         } catch (\Throwable $e) {
             $code = $e instanceof ApiError ? $e->errorCode : 'ai_failed';
             Db::exec("UPDATE letters SET status = 'error', error = ? WHERE id = ? AND user_id = ?", [$code, $lid, $uid]);
@@ -90,19 +90,27 @@ final class Letters
         // 2) Уверен — кладём, не уверен — спрашиваем
         $sure = $confidence >= Env::float('AI_CONFIDENCE_THRESHOLD', 0.75);
         $date = self::date($ai['letter_date'] ?? null);
+        $status = $sure ? 'filed' : 'needs_review';
+        $folderId = $sure ? $suggested : null;
+        // «Прочитать заново» письма, которое вы сами положили в папку: папку не трогаем, обновляем только данные
+        if ($before['classified_by'] === 'user' && $before['status'] === 'filed' && $before['folder_id'] !== null) {
+            $status = 'filed';
+            $folderId = (int)$before['folder_id'];
+            $by = 'user';
+        }
 
         Db::exec(
             'UPDATE letters SET status = ?, folder_id = ?, suggested_folder_id = ?, confidence = ?, alternatives = ?,
-                classified_by = ?, sender = ?, sender_norm = ?, letter_date = ?, doc_type = ?, subject = ?, summary = ?,
+                classified_by = ?, sender = ?, sender_norm = ?, letter_date = ?, doc_type = ?, subject = ?, summary = ?, summary_lang = ?, letter_lang = ?,
                 amounts = ?, deadlines = ?, appointments = ?, warranty_until = ?, offer_valid_until = ?, refs = ?, full_text = ?,
                 ai_reason = ?, error = NULL
              WHERE id = ? AND user_id = ?',
             [
-                $sure ? 'filed' : 'needs_review', $sure ? $suggested : null, $suggested, $confidence,
+                $status, $folderId, $suggested, $confidence,
                 json_encode(array_slice($alts, 0, 3)), $by, $sender, Rules::normalize($sender),
                 $date,
                 in_array($ai['doc_type'] ?? '', Gemini::DOC_TYPES, true) ? $ai['doc_type'] : 'other',
-                self::text($ai['subject'] ?? '', 255), self::text($ai['summary'] ?? '', 5000),
+                self::text($ai['subject'] ?? '', 255), self::text($ai['summary'] ?? '', 5000), $lang, self::langCode($ai['letter_lang'] ?? null),
                 self::j(self::cleanAmounts($ai['amounts'] ?? [])), self::j(self::cleanDeadlines($ai['deadlines'] ?? [])),
                 self::j(self::cleanAppointments($ai['appointments'] ?? [])),
                 self::date($ai['warranty_until'] ?? null), self::date($ai['offer_valid_until'] ?? null),
@@ -111,6 +119,63 @@ final class Letters
             ]
         );
         return self::get($uid, $lid);
+    }
+
+    /**
+     * Перевести объяснение письма (тема, краткое содержание, причина, подписи сумм/сроков/встреч/номеров)
+     * на текущий язык пользователя. Только текст — фото письма заново не отправляются. Числа и даты не меняются.
+     */
+    public static function translate(int $uid, int $lid): array
+    {
+        $r = self::row($uid, $lid);
+        $lang = self::userLang($uid);
+        if (!in_array($r['status'], ['filed', 'needs_review'], true)) throw new ApiError(422, 'nothing_to_translate');
+        $amounts = json_decode($r['amounts'] ?? '[]', true) ?: [];
+        $deadlines = json_decode($r['deadlines'] ?? '[]', true) ?: [];
+        $appointments = json_decode($r['appointments'] ?? '[]', true) ?: [];
+        $refs = json_decode($r['refs'] ?? '[]', true) ?: [];
+        $labels = fn(array $items) => array_map(fn($i) => (string)($i['label'] ?? ''), $items);
+        $src = [
+            'subject' => $r['subject'], 'summary' => (string)$r['summary'], 'reason' => $r['ai_reason'],
+            'amount_labels' => $labels($amounts), 'deadline_labels' => $labels($deadlines),
+            'appointment_labels' => $labels($appointments), 'reference_labels' => $labels($refs),
+        ];
+        $out = Gemini::translate($src, $lang);
+        // подписи подставляем по номеру; если ИИ вернул не столько, сколько было, — оставляем старые
+        $merge = function (array $items, mixed $new): array {
+            if (!is_array($new) || count($new) !== count($items)) return $items;
+            foreach (array_values($new) as $i => $label) {
+                $t = self::text($label, 120);
+                if ($t !== '') $items[$i]['label'] = $t;
+            }
+            return $items;
+        };
+        $txt = fn(string $k, string $old, int $max) => ($v = self::text($out[$k] ?? '', $max)) !== '' ? $v : $old;
+        Db::exec(
+            'UPDATE letters SET subject = ?, summary = ?, ai_reason = ?, amounts = ?, deadlines = ?, appointments = ?, refs = ?, summary_lang = ?
+             WHERE id = ? AND user_id = ?',
+            [
+                $txt('subject', $r['subject'], 255), $txt('summary', (string)$r['summary'], 5000), $txt('reason', $r['ai_reason'], 500),
+                self::j($merge($amounts, $out['amount_labels'] ?? null)), self::j($merge($deadlines, $out['deadline_labels'] ?? null)),
+                self::j($merge($appointments, $out['appointment_labels'] ?? null)), self::j($merge($refs, $out['reference_labels'] ?? null)),
+                $lang, $lid, $uid,
+            ]
+        );
+        return self::get($uid, $lid);
+    }
+
+    /** Код языка письма от ИИ: ISO 639-1 («nl», «ru»), иначе null. */
+    private static function langCode(mixed $v): ?string
+    {
+        if (!is_string($v)) return null;
+        $v = strtolower(trim($v));
+        return preg_match('/^[a-z]{2,3}$/', $v) ? $v : null;
+    }
+
+    private static function userLang(int $uid): string
+    {
+        $l = (string)Db::value('SELECT lang FROM users WHERE id = ?', [$uid]);
+        return I18n::valid($l) ? $l : I18n::DEFAULT;
     }
 
     /** Список: по папке, по статусу или поиск. */
@@ -124,7 +189,9 @@ final class Letters
             $where[] = self::STALE;
         } elseif (!empty($q['status']) && is_string($q['status'])) { $where[] = 'l.status = ?'; $p[] = $q['status']; }
         if (isset($q['q']) && is_string($q['q']) && trim($q['q']) !== '') {
-            $where[] = '(l.sender LIKE ? OR l.subject LIKE ? OR l.summary LIKE ? OR l.full_text LIKE ? OR l.refs LIKE ? OR l.amounts LIKE ?)';
+            // JSON-поля хранятся с бинарным сравнением — приводим к обычной коллации, чтобы регистр/диакритика не мешали
+            $where[] = '(l.sender LIKE ? OR l.subject LIKE ? OR l.summary LIKE ? OR l.full_text LIKE ?'
+                . ' OR CAST(l.refs AS CHAR) COLLATE utf8mb4_unicode_ci LIKE ? OR CAST(l.amounts AS CHAR) COLLATE utf8mb4_unicode_ci LIKE ?)';
             $like = '%' . addcslashes(trim((string)$q['q']), '%_\\') . '%';
             array_push($p, $like, $like, $like, $like, $like, $like);
         }
@@ -322,6 +389,8 @@ final class Letters
             'doc_type' => $r['doc_type'],
             'subject' => $r['subject'],
             'summary' => $r['summary'] ?? '',
+            'summary_lang' => $r['summary_lang'] ?? null,
+            'letter_lang' => $r['letter_lang'] ?? null,
             'amounts' => json_decode($r['amounts'] ?? '[]', true) ?: [],
             'deadlines' => json_decode($r['deadlines'] ?? '[]', true) ?: [],
             'appointments' => json_decode($r['appointments'] ?? '[]', true) ?: [],

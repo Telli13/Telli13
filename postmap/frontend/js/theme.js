@@ -42,4 +42,10 @@
     mq.addEventListener ? mq.addEventListener('change', onChange) : mq.addListener(onChange);
   }
   apply();
+  // язык и направление текста (слева направо / справа налево) — тоже до отрисовки
+  try {
+    var l = localStorage.getItem('pm_lang'), d = localStorage.getItem('pm_dir');
+    if (l) document.documentElement.lang = l;
+    if (d === 'rtl' || d === 'ltr') document.documentElement.dir = d;
+  } catch (e) {}
 })();

@@ -1,6 +1,6 @@
 // PostMap — главный файл интерфейса: экраны, навигация, папки, письма.
 import { api, auth, ApiError, setUnauthorizedHandler, clearFileCache } from './api.js';
-import { t, loadLang, LANGS, lang, fmtDate, fmtMoney } from './i18n.js';
+import { t, loadLang, LANGS, lang, fmtDate, fmtMoney, DEFAULT_LANG, isRtl, langName } from './i18n.js';
 import { icon, FOLDER_ICONS, FOLDER_COLORS } from './icons.js';
 import { googleCalendarUrl, downloadIcs } from './calendar.js';
 import { openScanner } from './scanner.js';
@@ -301,7 +301,10 @@ const views = {
         <button class="chip folderchip" data-move-letter style="${cssC(f || sug)}">${icon((f || sug)?.icon || 'folder', 14)} ${esc(f ? f.name : t('letter.noFolder'))} ▾</button>
         <div class="sender">${esc(l.sender || t('letter.unknownSender'))}</div>
         <div class="meta">${l.letter_date ? `<span>${icon('calendar', 14)} ${esc(fmtDate(l.letter_date))}</span>` : ''}
-          ${l.doc_type ? `<span>${icon('quote', 14)} ${esc(t('doc.' + l.doc_type))}</span>` : ''}</div>
+          ${l.doc_type ? `<span>${icon('quote', 14)} ${esc(t('doc.' + l.doc_type))}</span>` : ''}
+          ${l.letter_lang && l.letter_lang !== lang ? `<span class="letterlang">${icon('globe', 14)} ${esc(t('letter.writtenIn', { language: langName(l.letter_lang) }))}</span>` : ''}</div>
+        ${l.summary_lang && l.summary_lang !== lang && l.summary ? `<button class="btn small light translate" data-translate>${icon('globe', 16)}
+          ${esc(t('letter.translate', { language: LANGS[lang] }))}</button>` : ''}
         ${l.summary ? `<div class="summary">${esc(l.summary)}</div>` : ''}
         ${by || (l.ai_reason && l.classified_by === 'ai') ? `<div class="why">${icon(l.classified_by === 'rule' ? 'rule' : 'sparkle', 16)}<div>${esc(by)}${l.ai_reason && l.classified_by === 'ai' ? `<br>${esc(l.ai_reason)}` : ''}</div></div>` : ''}
       </section>
@@ -358,6 +361,12 @@ const views = {
     if (barFile) barFile.onclick = () => openViewer(l.files, 0);
     $view.querySelectorAll('[data-copy]').forEach((b) => b.onclick = async () => {
       try { await navigator.clipboard.writeText(b.dataset.copy); toast(t('letter.copied')); } catch {}
+    });
+    $view.querySelector('[data-translate]')?.addEventListener('click', async (e) => {
+      e.currentTarget.disabled = true;
+      showReading(t('letter.translating'));
+      try { await api.post(`/letters/${l.id}/translate`); } catch (err) { toastError(err); }
+      hideReading(); render();
     });
     $view.querySelectorAll('[data-reanalyze]').forEach((b) => b.onclick = async () => {
       showReading();
@@ -440,7 +449,7 @@ const views = {
       <p class="muted small" style="margin:-4px 4px 10px">${esc(t('settings.rulesHint'))}</p>
       <div class="panel">${rules.length ? rules.map((r) => { const f = folderOf(r.folder_id); return `<div class="item">
         <div class="ic-wrap">${icon('rule', 18)}</div><div class="main"><div class="value">${esc(r.sender)}</div>
-        <div class="label">→ <b class="fcolor" style="${cssC(f)}">${esc(f?.name || '?')}</b> · ${esc(t('settings.ruleTimes', { n: r.hits }))}</div></div>
+        <div class="label"><span class="flip">→</span> <b class="fcolor" style="${cssC(f)}">${esc(f?.name || '?')}</b> · ${esc(t('settings.ruleTimes', { n: r.hits }))}</div></div>
         <button class="iconbtn" style="box-shadow:none;background:var(--paper-2);color:var(--danger)" data-rule="${r.id}" aria-label="${esc(t('common.delete'))}">${icon('trash', 18)}</button></div>`; }).join('')
         : `<p class="muted small">${esc(t('settings.noRules'))}</p>`}</div>
 
@@ -631,6 +640,8 @@ function openViewer(files, start = 0) {
       cur = i;
       sheet.querySelector('.vcount').textContent = one ? '' : t('viewer.page', { n: i + 1, total: files.length });
       sheet.querySelectorAll('[data-vnav]').forEach((b) => { b.disabled = (i + Number(b.dataset.vnav) < 0) || (i + Number(b.dataset.vnav) >= files.length); });
+      // фокус на ставшей неактивной стрелке теряется — и стрелки клавиатуры перестают работать
+      if (document.activeElement?.disabled) sheet.querySelector('[data-vclose]').focus();
       const f = files[i];
       try {
         dl.href = await api.fileUrl(f.id);
@@ -655,16 +666,20 @@ function openViewer(files, start = 0) {
         }
       } catch (e) { slide.innerHTML = `<p class="pdf-fallback">${esc(errText(e))}</p>`; }
     });
-    track.addEventListener('scroll', () => show(Math.round(track.scrollLeft / track.clientWidth)), { passive: true });
-    sheet.querySelectorAll('[data-vnav]').forEach((b) => b.onclick = () => {
-      track.scrollTo({ left: (cur + Number(b.dataset.vnav)) * track.clientWidth, behavior: 'smooth' });
-    });
+    // В языках справа налево страницы идут справа налево: scrollLeft там отрицательный
+    const sign = () => (isRtl() ? -1 : 1);
+    const goTo = (i, behavior = 'smooth') => track.scrollTo({ left: sign() * i * track.clientWidth, behavior });
+    track.addEventListener('scroll', () => show(Math.round(Math.abs(track.scrollLeft) / track.clientWidth)), { passive: true });
+    sheet.querySelectorAll('[data-vnav]').forEach((b) => b.onclick = () => goTo(cur + Number(b.dataset.vnav)));
     sheet.querySelector('[data-vclose]').onclick = close;
     sheet.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') sheet.querySelector(`[data-vnav="${e.key === 'ArrowRight' ? 1 : -1}"]`)?.click();
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        const forward = (e.key === 'ArrowRight') !== isRtl(); // в RTL «вперёд» — стрелка влево
+        sheet.querySelector(`[data-vnav="${forward ? 1 : -1}"]`)?.click();
+      }
       if (e.key === 'Escape') close();
     });
-    requestAnimationFrame(() => { track.scrollLeft = start * track.clientWidth; show(start); sheet.querySelector('[data-vclose]').focus(); });
+    requestAnimationFrame(() => { goTo(start, 'instant'); show(start); sheet.querySelector('[data-vclose]').focus(); });
   }, { cls: 'viewer' });
 }
 
@@ -761,7 +776,7 @@ setUnauthorizedHandler(() => { state.user = null; renderChrome(); go('#/login');
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); window.__installPrompt = e; });
 
 (async function start() {
-  await loadLang(localStorage.getItem('pm_lang') || 'ru');
+  await loadLang(localStorage.getItem('pm_lang') || DEFAULT_LANG);
   if (auth.token) {
     try {
       state.user = await api.get('/me');

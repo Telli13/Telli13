@@ -46,7 +46,11 @@ const P = {
   download: '<path d="M12 4v12M7 11l5 5 5-5M4 20h16"/>',
 };
 
+// Значки со стрелками: в языках справа налево их нужно зеркалить (см. [dir="rtl"] .ic.dir в app.css)
+const DIRECTIONAL = new Set(['back', 'chevron', 'rule']);
+
 export function icon(name, size = 22, cls = '') {
+  if (DIRECTIONAL.has(name)) cls += ' dir';
   return `<svg class="ic ${cls}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[name] || P.folder}</svg>`;
 }
 
