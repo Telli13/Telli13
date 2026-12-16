@@ -18,6 +18,7 @@ final class Rules
         $s = preg_replace('/\p{M}+/u', '', $s);                 // диакритика и турецкая точка над İ
         $s = strtr($s, ['ł' => 'l', 'đ' => 'd', 'ø' => 'o', 'ß' => 'ss', 'ı' => 'i', 'æ' => 'ae', 'œ' => 'oe', 'ŀ' => 'l']);
         $s = preg_replace('/[^\p{L}\p{N}\s&]+/u', ' ', $s);
+        $s = preg_replace('/\s+/u', ' ', $s); // «Sp. z o.o.» → «sp z o o» (одинарные пробелы, чтобы сработали шаблоны ниже)
         // правовые формы: нидерландские/английские/немецкие, русские/украинские, польские, турецкие
         $s = preg_replace('/(?<![\p{L}\p{N}])(b ?v|n ?v|v ?o ?f|gmbh|ltd|llc|inc|bv|nv|vof|holding|nederland|netherlands'
             . '|ооо|оао|зао|пао|тов|sp z o ?o|s ?a|a s|sti)(?![\p{L}\p{N}])/u', ' ', $s);

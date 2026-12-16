@@ -347,3 +347,10 @@ body:has(.actionbar) .toast { bottom: calc(var(--tabbar-h) + 84px + var(--safe-b
 
 @media (min-width: 560px) { .folders { grid-template-columns: repeat(3, 1fr); } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+
+/* узкие телефоны: подписи вкладок и кнопок в одну строку */
+.tabbar a span, .actionbar .btn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+@media (max-width: 380px) {
+  .tabbar a span { font-size: clamp(10px, 2.8vw, 12px); }
+  .actionbar .btn { font-size: 14px; padding-inline: 6px; }
+}

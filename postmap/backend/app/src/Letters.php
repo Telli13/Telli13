@@ -93,7 +93,7 @@ final class Letters
         $status = $sure ? 'filed' : 'needs_review';
         $folderId = $sure ? $suggested : null;
         // «Прочитать заново» письма, которое вы сами положили в папку: папку не трогаем, обновляем только данные
-        if ($before['classified_by'] === 'user' && $before['status'] === 'filed' && $before['folder_id'] !== null) {
+        if ($before['classified_by'] === 'user' && $before['folder_id'] !== null) {
             $status = 'filed';
             $folderId = (int)$before['folder_id'];
             $by = 'user';

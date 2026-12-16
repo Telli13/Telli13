@@ -161,6 +161,7 @@ function letterCard(l) {
       <div class="chips">
         ${amount ? `<span class="chip money">${esc(fmtMoney(amount.amount, amount.currency))}</span>` : ''}
         ${dl ? deadlineChip(dl) : ''}${pages}
+        ${l.summary_lang && l.summary_lang !== lang ? `<span class="chip" title="${esc(langName(l.summary_lang))}">${icon('globe', 13)} ${esc(l.summary_lang.toUpperCase())}</span>` : ''}
       </div>
     </div></a>`;
 }
@@ -304,7 +305,7 @@ const views = {
           ${l.doc_type ? `<span>${icon('quote', 14)} ${esc(t('doc.' + l.doc_type))}</span>` : ''}
           ${l.letter_lang && l.letter_lang !== lang ? `<span class="letterlang">${icon('globe', 14)} ${esc(t('letter.writtenIn', { language: langName(l.letter_lang) }))}</span>` : ''}</div>
         ${l.summary_lang && l.summary_lang !== lang && l.summary ? `<button class="btn small light translate" data-translate>${icon('globe', 16)}
-          ${esc(t('letter.translate', { language: LANGS[lang] }))}</button>` : ''}
+          ${esc(t('letter.translate', { language: langName(lang) }))}</button>` : ''}
         ${l.summary ? `<div class="summary">${esc(l.summary)}</div>` : ''}
         ${by || (l.ai_reason && l.classified_by === 'ai') ? `<div class="why">${icon(l.classified_by === 'rule' ? 'rule' : 'sparkle', 16)}<div>${esc(by)}${l.ai_reason && l.classified_by === 'ai' ? `<br>${esc(l.ai_reason)}` : ''}</div></div>` : ''}
       </section>
