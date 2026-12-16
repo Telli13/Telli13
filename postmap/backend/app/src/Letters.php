@@ -41,7 +41,7 @@ final class Letters
     public static function analyze(int $uid, int $lid): array
     {
         self::row($uid, $lid);
-        @set_time_limit(180);
+        if (function_exists('set_time_limit')) @set_time_limit(180);
         ignore_user_abort(true);
         self::guard($uid, $lid);
         $user = Db::one('SELECT lang FROM users WHERE id = ?', [$uid]);

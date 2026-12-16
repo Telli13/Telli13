@@ -20,13 +20,15 @@ function range(ev) {
   if (!start) return { allDay: true, startDate: ev.date, endDate: addDays(ev.date, 1) };
   let end = hhmm(ev.end_time);
   let endDate = ev.date;
-  if (!end || end <= start) {
-    if (end && end <= start) endDate = addDays(ev.date, 1); // конец после полуночи
-    else {
-      const [h, m] = start.split(':').map(Number);
-      end = `${pad((h + 1) % 24)}:${pad(m)}`;
-      if (h + 1 >= 24) endDate = addDays(ev.date, 1);
-    }
+  const mins = (x) => { const [h, m] = x.split(':').map(Number); return h * 60 + m; };
+  // Конец раньше начала не больше чем на 6 часов или равен ему — скорее ошибка: берём +1 час.
+  // Сильно раньше (23:00 → 01:00) — значит, после полуночи.
+  if (end && end <= start && mins(start) - mins(end) <= 6 * 60) end = null;
+  if (end && end <= start) endDate = addDays(ev.date, 1);
+  if (!end) {
+    const [h, m] = start.split(':').map(Number);
+    end = `${pad((h + 1) % 24)}:${pad(m)}`;
+    if (h + 1 >= 24) endDate = addDays(ev.date, 1);
   }
   return { allDay: false, startDate: ev.date, start, endDate, end };
 }

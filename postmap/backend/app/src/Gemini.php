@@ -82,7 +82,7 @@ final class Gemini
     private static function requestBody(array $files, array $folders, array $examples, string $lang): string
     {
         $limit = Http::iniBytes('memory_limit');
-        if ($limit > 0 && $limit < (256 << 20)) @ini_set('memory_limit', '256M'); // если хостинг разрешает
+        if ($limit > 0 && $limit < (256 << 20)) if (function_exists('ini_set')) @ini_set('memory_limit', '256M'); // если хостинг разрешает
         $body = '{"contents":[{"role":"user","parts":[' . json_encode(['text' => self::prompt($folders, $examples, $lang)], JSON_UNESCAPED_UNICODE);
         foreach ($files as $f) {
             $fh = @fopen($f['path'], 'rb');

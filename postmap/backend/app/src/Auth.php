@@ -62,9 +62,11 @@ final class Auth
     public static function changePassword(int $uid, array $b): void
     {
         $user = Db::one('SELECT * FROM users WHERE id = ?', [$uid]);
+        $attempt = self::attempt($uid); // тот же лимит попыток, что и при входе
         if (!password_verify(Http::str($b, 'old_password', 1000) ?? '', $user['password_hash'])) {
             throw new ApiError(401, 'wrong_password');
         }
+        self::attemptOk($attempt);
         $new = Http::str($b, 'new_password', 1000) ?? '';
         if (mb_strlen($new) < 8) throw new ApiError(422, 'password_too_short');
         Db::exec('UPDATE users SET password_hash = ? WHERE id = ?', [password_hash($new, PASSWORD_DEFAULT), $uid]);
@@ -136,7 +138,10 @@ final class Auth
             'SELECT COUNT(*) FROM login_attempts WHERE ip = ? AND attempted_at > DATE_SUB(NOW(), INTERVAL 15 MINUTE)', [$ip]);
         $byUser = $uid === null ? 0 : (int)Db::value(
             'SELECT COUNT(*) FROM login_attempts WHERE user_id = ? AND attempted_at > DATE_SUB(NOW(), INTERVAL 15 MINUTE)', [$uid]);
-        if ($byIp > 10 || $byUser > 30) throw new ApiError(429, 'too_many_attempts');
+        // Жёсткая блокировка — только по адресу. По аккаунту — лишь задержка,
+        // чтобы чужой человек не мог заблокировать вход владельцу.
+        if ($byIp > 10) throw new ApiError(429, 'too_many_attempts');
+        if ($byUser > 30) sleep(2);
         return $id;
     }
 
