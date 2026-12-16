@@ -1,5 +1,5 @@
 // PostMap — главный файл интерфейса: экраны, навигация, папки, письма.
-import { api, auth, ApiError, setUnauthorizedHandler } from './api.js';
+import { api, auth, ApiError, setUnauthorizedHandler, clearFileCache } from './api.js';
 import { t, loadLang, LANGS, lang, fmtDate, fmtMoney } from './i18n.js';
 import { icon, FOLDER_ICONS, FOLDER_COLORS } from './icons.js';
 import { googleCalendarUrl, downloadIcs } from './calendar.js';
@@ -57,12 +57,12 @@ window.addEventListener('popstate', () => {
   for (let i = sheets.length - 1; i >= 0; i--) if (sheets[i].id > id) sheets[i].close('history');
 });
 
-export function openSheet(html, onMount) {
+export function openSheet(html, onMount, { cls = '' } = {}) {
   const id = ++sheetSeq;
   const back = document.createElement('div');
   back.className = 'sheet-backdrop';
   const sheet = document.createElement('div');
-  sheet.className = 'sheet';
+  sheet.className = 'sheet' + (cls ? ' ' + cls : '');
   sheet.setAttribute('role', 'dialog');
   sheet.setAttribute('aria-modal', 'true');
   sheet.innerHTML = `<div class="grabzone" aria-hidden="true"><div class="grab"></div></div>${html}`;
@@ -235,10 +235,11 @@ const spinner = () => { $view.innerHTML = '<div class="spinner"></div>'; };
 
 const views = {
   async home() {
-    const [_, review, errors, recent, upcoming] = await Promise.all([
+    const [_, review, failed, stuck, recent, upcoming] = await Promise.all([
       loadFolders(), api.get('/letters?status=needs_review'), api.get('/letters?status=error'),
-      api.get('/letters?status=filed&limit=5'), api.get('/upcoming'),
+      api.get('/letters?status=stuck'), api.get('/letters?status=filed&limit=5'), api.get('/upcoming'),
     ]);
+    const errors = [...failed, ...stuck]; // «зависшие» больше 5 минут — тоже ошибка с кнопкой «Повторить»
     const today = localToday();
     const next = upcoming.filter((u) => u.date >= today).slice(0, 3);
     const name = state.user?.name ? t('home.hello', { name: state.user.name }) : t('app.name');
@@ -248,7 +249,7 @@ const views = {
       ${review.length ? `<h2 class="section">${esc(t('home.review'))} · ${review.length}</h2>${review.map((l) => askBlock(l, { compact: true })).join('')}` : ''}
       ${errors.length ? `<h2 class="section">${esc(t('home.errors'))}</h2><div class="list">${errors.map(letterCard).join('')}</div>` : ''}
       ${next.length ? `<h2 class="section">${esc(t('home.upcoming'))} <a href="#/upcoming">${esc(t('home.allUpcoming'))}</a></h2>
-        <div class="panel">${next.map(upcomingItem).join('')}</div>` : ''}
+        <div class="panel">${next.map((u, i) => upcomingItem(u, i)).join('')}</div>` : ''}
       <h2 class="section">${esc(t('home.folders'))}</h2>
       <div class="folders">${state.folders.map((f) => `<a class="folder" href="#/folder/${f.id}" style="${cssC(f)};text-decoration:none;color:inherit">
           <div class="fi">${icon(f.icon, 22)}</div><div><div class="fn">${esc(f.name)}</div>
@@ -294,8 +295,8 @@ const views = {
     $view.innerHTML = `
       ${topbar(title, { back: true })}
       ${l.status === 'needs_review' ? askBlock(l) + '<div style="height:12px"></div>' : ''}
-      ${l.status === 'error' ? `<div class="ask err"><div class="q">${esc(t('letter.errorTitle'))}</div>
-        <p class="muted small">${esc(errText({ code: l.error }))}</p><button class="btn" data-reanalyze>${icon('refresh', 18)} ${esc(t('common.retry'))}</button></div><div style="height:12px"></div>` : ''}
+      ${l.status === 'error' || l.stale ? `<div class="ask err"><div class="q">${esc(t('letter.errorTitle'))}</div>
+        <p class="muted small">${esc(errText({ code: l.stale ? 'ai_interrupted' : l.error }))}</p><button class="btn" data-reanalyze>${icon('refresh', 18)} ${esc(t('common.retry'))}</button></div><div style="height:12px"></div>` : ''}
       <section class="hero" style="${cssC(f || sug)}">
         <button class="chip folderchip" data-move-letter style="${cssC(f || sug)}">${icon((f || sug)?.icon || 'folder', 14)} ${esc(f ? f.name : t('letter.noFolder'))} ▾</button>
         <div class="sender">${esc(l.sender || t('letter.unknownSender'))}</div>
@@ -354,7 +355,7 @@ const views = {
     const barCal = $view.querySelector('[data-bar-cal]');
     if (barCal) barCal.onclick = () => (events.length === 1 ? calendarMenu(events[0]) : pickEvent(events));
     const barFile = $view.querySelector('[data-bar-file]');
-    if (barFile) barFile.onclick = () => $view.querySelector('[data-file]')?.click();
+    if (barFile) barFile.onclick = () => openViewer(l.files, 0);
     $view.querySelectorAll('[data-copy]').forEach((b) => b.onclick = async () => {
       try { await navigator.clipboard.writeText(b.dataset.copy); toast(t('letter.copied')); } catch {}
     });
@@ -367,13 +368,10 @@ const views = {
       if (!confirm(t('letter.deleteConfirm'))) return;
       try { await api.del(`/letters/${l.id}`); afterHistory(() => (history.length > 1 ? history.back() : go('#/'))); } catch (e) { toastError(e); }
     };
-    // превью страниц и открытие оригинала (через вход, не по прямой ссылке)
-    $view.querySelectorAll('[data-file]').forEach(async (b) => {
+    // превью страниц и открытие оригинала (через вход, не по прямой ссылке) — внутри приложения
+    $view.querySelectorAll('[data-file]').forEach(async (b, i) => {
       const id = Number(b.dataset.file);
-      b.onclick = async () => {
-        const w = window.open('', '_blank');
-        try { const url = await api.fileUrl(id); if (w) w.location = url; else location.href = url; } catch (e) { w?.close(); toastError(e); }
-      };
+      b.onclick = () => openViewer(l.files, i);
       if (b.dataset.mime.startsWith('image/')) {
         try { const url = await api.fileUrl(id); b.querySelector('.spinner')?.replaceWith(Object.assign(document.createElement('img'), { src: url, alt: '' })); } catch {}
       }
@@ -415,7 +413,7 @@ const views = {
       ${items.length ? [...groups].map(([k, list]) => `<div class="daygroup">
         <h4 class="${k === 'overdue' ? 'overdue' : ''}">${esc(k === 'overdue' ? t('upcoming.overdue') : k === today ? t('upcoming.today')
           : fmtDate(k, { weekday: 'long', day: 'numeric', month: 'long' }))}</h4>
-        <div class="panel">${list.map(upcomingItem).join('')}</div></div>`).join('') : `<div class="empty">${esc(t('upcoming.none'))}</div>`}`;
+        <div class="panel">${list.map((u) => upcomingItem(u, items.indexOf(u))).join('')}</div></div>`).join('') : `<div class="empty">${esc(t('upcoming.none'))}</div>`}`;
     bindCalendar($view, items);
   },
 
@@ -457,6 +455,7 @@ const views = {
         <button class="btn block" style="margin-top:12px" id="install" hidden>${icon('download', 18)} ${esc(t('settings.install'))}</button></div>
 
       <div class="actions"><button class="btn danger" id="logout">${icon('logout', 18)} ${esc(t('settings.logout'))}</button></div>
+      <button class="btn ghost block" style="margin-top:10px" id="logout-all">${icon('logout', 18)} ${esc(t('settings.logoutAll'))}</button>
       <p class="center muted small" style="margin-top:20px">PostMap · v0.1</p>`;
 
     $view.querySelector('#lang').onchange = async (e) => {
@@ -482,7 +481,11 @@ const views = {
       try { await api.post('/password', { old_password: fd.get('old'), new_password: fd.get('new') }); e.target.reset(); toast(t('settings.saved')); }
       catch (err) { toastError(err); }
     };
-    $view.querySelector('#logout').onclick = async () => { try { await api.post('/logout'); } catch {} auth.token = null; go('#/login'); };
+    $view.querySelector('#logout').onclick = async () => { try { await api.post('/logout'); } catch {} signOut(); };
+    $view.querySelector('#logout-all').onclick = async () => {
+      if (!confirm(t('settings.logoutAllConfirm'))) return;
+      try { await api.post('/logout-all'); signOut(); } catch (e) { toastError(e); }
+    };
     const inst = $view.querySelector('#install');
     if (window.__installPrompt) { inst.hidden = false; inst.onclick = () => window.__installPrompt.prompt(); }
   },
@@ -526,7 +529,7 @@ function logo() {
   return `<div class="logo"><img src="icons/icon-192.png" alt=""><h1>${esc(t('app.name'))}</h1><div class="muted">${esc(t('app.tagline'))}</div></div>`;
 }
 
-function upcomingItem(u) {
+function upcomingItem(u, idx) {
   const f = folderOf(u.folder_id);
   const n = daysUntil(u.date);
   const color = n < 0 ? 'var(--danger)' : n <= 3 ? 'var(--danger)' : n <= 7 ? 'var(--warn)' : 'var(--navy)';
@@ -535,12 +538,11 @@ function upcomingItem(u) {
     <a class="main" href="#/letter/${u.letter_id}" style="text-decoration:none;color:inherit">
       <div class="value">${esc(u.sender)} · ${esc(u.label || t('kind.' + (u.kind || 'other')))}</div>
       <div class="label" style="color:${color};font-weight:600">${esc(fmtDate(u.date, { weekday: 'short', day: 'numeric', month: 'short' }))}${u.time ? ' · ' + esc(u.time) : ''}</div></a>
-    <button class="iconbtn" style="box-shadow:none;background:var(--paper-2)" data-upcal="${u.letter_id}|${esc(u.date)}|${esc(u.label)}" aria-label="${esc(t('cal.add'))}">${icon('calendar', 18)}</button></div>`;
+    <button class="iconbtn" style="box-shadow:none;background:var(--paper-2)" data-upcal="${idx}" aria-label="${esc(t('cal.add'))}">${icon('calendar', 18)}</button></div>`;
 }
 function bindCalendar(root, items) {
   root.querySelectorAll('[data-upcal]').forEach((b) => b.onclick = () => {
-    const [lid, date, label] = b.dataset.upcal.split('|');
-    const u = items.find((x) => String(x.letter_id) === lid && x.date === date && (x.label || '') === label);
+    const u = items[Number(b.dataset.upcal)];
     if (u) calendarMenu({ title: `${u.label || t('kind.' + (u.kind || 'other'))}: ${u.sender}`, date: u.date, time: u.time, end_time: u.end_time,
       location: u.location, details: `${u.sender} — ${u.subject}` });
   });
@@ -604,6 +606,69 @@ function editFolder(f = null) {
   });
 }
 
+// ---------- просмотр оригинала ----------
+// Внутри приложения (а не window.open): так работает и в PWA на iPhone, и в будущем приложении Capacitor.
+function openViewer(files, start = 0) {
+  if (!files?.length) return;
+  const one = files.length === 1;
+  openSheet(`<div class="viewer-top">
+      <button class="iconbtn" data-vclose aria-label="${esc(t('common.close'))}">${icon('x')}</button>
+      <span class="vcount" aria-live="polite"></span>
+      <a class="iconbtn" data-vdl aria-label="${esc(t('viewer.download'))}" title="${esc(t('viewer.download'))}">${icon('download')}</a>
+      <button class="iconbtn" data-vshare hidden aria-label="${esc(t('viewer.share'))}" title="${esc(t('viewer.share'))}">${icon('upload')}</button>
+    </div>
+    <div class="viewer-track">${files.map((f, i) => `<div class="vslide" data-i="${i}"><div class="spinner"></div></div>`).join('')}</div>
+    ${one ? '' : `<button class="vnav prev" data-vnav="-1" aria-label="${esc(t('viewer.prev'))}">${icon('back')}</button>
+      <button class="vnav next" data-vnav="1" aria-label="${esc(t('viewer.next'))}">${icon('chevron')}</button>`}`,
+  (sheet, close) => {
+    const track = sheet.querySelector('.viewer-track');
+    const dl = sheet.querySelector('[data-vdl]');
+    const share = sheet.querySelector('[data-vshare]');
+    let cur = -1;
+    const fileName = (f) => f.name || `postmap-${f.id}.${f.mime === 'application/pdf' ? 'pdf' : 'jpg'}`;
+    const show = async (i) => {
+      if (i === cur) return;
+      cur = i;
+      sheet.querySelector('.vcount').textContent = one ? '' : t('viewer.page', { n: i + 1, total: files.length });
+      sheet.querySelectorAll('[data-vnav]').forEach((b) => { b.disabled = (i + Number(b.dataset.vnav) < 0) || (i + Number(b.dataset.vnav) >= files.length); });
+      const f = files[i];
+      try {
+        dl.href = await api.fileUrl(f.id);
+        dl.download = fileName(f);
+        const file = new File([await api.fileBlob(f.id)], fileName(f), { type: f.mime });
+        share.hidden = !(navigator.canShare && navigator.canShare({ files: [file] }));
+        share.onclick = () => navigator.share({ files: [file], title: fileName(f) }).catch(() => {});
+      } catch {}
+    };
+    // загружаем страницы (с проверкой входа) и вставляем картинку или PDF
+    files.forEach(async (f, i) => {
+      const slide = track.children[i];
+      try {
+        const url = await api.fileUrl(f.id);
+        if (f.mime === 'application/pdf') {
+          // <object> показывает PDF там, где браузер умеет (компьютер); иначе — подсказка и кнопка «Скачать»
+          slide.innerHTML = `<object data="${url}" type="application/pdf" class="vpdf">
+            <div class="pdf-fallback">${icon('pdf', 64)}<p>${esc(t('viewer.pdfHint'))}</p>
+            <a class="btn" href="${url}" download="${esc(fileName(f))}">${icon('download', 18)} ${esc(t('viewer.download'))}</a></div></object>`;
+        } else {
+          slide.innerHTML = `<img src="${url}" alt="${esc(t('letter.page', { n: i + 1 }))}">`;
+        }
+      } catch (e) { slide.innerHTML = `<p class="pdf-fallback">${esc(errText(e))}</p>`; }
+    });
+    track.addEventListener('scroll', () => show(Math.round(track.scrollLeft / track.clientWidth)), { passive: true });
+    sheet.querySelectorAll('[data-vnav]').forEach((b) => b.onclick = () => {
+      track.scrollTo({ left: (cur + Number(b.dataset.vnav)) * track.clientWidth, behavior: 'smooth' });
+    });
+    sheet.querySelector('[data-vclose]').onclick = close;
+    sheet.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') sheet.querySelector(`[data-vnav="${e.key === 'ArrowRight' ? 1 : -1}"]`)?.click();
+      if (e.key === 'Escape') close();
+    });
+    requestAnimationFrame(() => { track.scrollLeft = start * track.clientWidth; show(start); sheet.querySelector('[data-vclose]').focus(); });
+  }, { cls: 'viewer' });
+}
+
+
 // ---------- «ИИ читает письмо» ----------
 export function showReading(text = t('scan.reading')) {
   hideReading();
@@ -651,10 +716,12 @@ async function render() {
   try {
     await view(name === 'search' ? new URLSearchParams(query).get('q') || '' : parts[1]);
     if (render.scrollTop !== name) { window.scrollTo(0, 0); render.scrollTop = name; }
+    if (render.checkShare && auth.token) { render.checkShare = false; openShared(); }
   } catch (e) {
     if (e instanceof ApiError && e.status === 401) return;
     $view.innerHTML = `<div class="empty" style="margin-top:40px">${esc(errText(e))}<br><br>
-      <button class="btn" onclick="location.reload()">${esc(t('common.retry'))}</button></div>`;
+      <button class="btn" data-reload>${esc(t('common.retry'))}</button></div>`;
+    $view.querySelector('[data-reload]').onclick = () => location.reload();
   }
 }
 window.addEventListener('hashchange', () => { render.scrollTop = null; render(); });
@@ -664,7 +731,23 @@ async function signedIn(r) {
   state.user = r.user;
   if (r.user?.lang && r.user.lang !== lang) await loadLang(r.user.lang);
   renderChrome();
+  render.checkShare = true; // файл из «Поделиться», присланный до входа, — открыть после входа
   go('#/');
+}
+
+/** Файлы из «Поделиться» (Android) ждут в IndexedDB — открыть их на разбор. */
+async function openShared() {
+  const files = await takeSharedFiles().catch(() => []);
+  if (files.length) { openScanner(files); toast(t('scan.shared')); }
+}
+
+/** Выход: стереть вход и файлы из памяти и начать с чистого листа. */
+function signOut() {
+  auth.token = null;
+  state.user = null;
+  clearFileCache();
+  history.replaceState(null, '', location.pathname + '#/login');
+  location.reload();
 }
 
 /** После загрузки письма — сразу на его страницу. */
@@ -674,7 +757,7 @@ export async function afterUpload(letter) {
 }
 
 // ---------- запуск ----------
-setUnauthorizedHandler(() => { renderChrome(); go('#/login'); });
+setUnauthorizedHandler(() => { state.user = null; renderChrome(); go('#/login'); });
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); window.__installPrompt = e; });
 
 (async function start() {
@@ -691,10 +774,7 @@ window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); wind
   const params = new URLSearchParams(location.search);
   if (params.has('share')) {
     history.replaceState(null, '', location.pathname + location.hash);
-    if (auth.token) {
-      const files = await takeSharedFiles().catch(() => []);
-      if (files.length) { openScanner(files); toast(t('scan.shared')); }
-    }
+    if (auth.token) await openShared(); // без входа файлы подождут: откроются сразу после входа
   }
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

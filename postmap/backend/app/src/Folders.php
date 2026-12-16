@@ -41,12 +41,12 @@ final class Folders
 
     public static function create(int $uid, array $b): array
     {
-        $name = mb_substr(trim((string)($b['name'] ?? '')), 0, 100);
+        $name = Http::str($b, 'name', 100) ?? '';
         if ($name === '') throw new ApiError(422, 'name_required');
         $sort = (int)Db::value('SELECT COALESCE(MAX(sort),0) + 10 FROM folders WHERE user_id = ?', [$uid]);
         $id = Db::insert(
             'INSERT INTO folders (user_id, name, description, color, icon, sort) VALUES (?,?,?,?,?,?)',
-            [$uid, $name, mb_substr(trim((string)($b['description'] ?? '')), 0, 255),
+            [$uid, $name, Http::str($b, 'description', 255) ?? '',
              self::color($b['color'] ?? ''), self::icon($b['icon'] ?? ''), $sort]
         );
         return self::cast(Db::one('SELECT *, 0 AS letter_count FROM folders WHERE id = ?', [$id]));
@@ -55,13 +55,13 @@ final class Folders
     public static function update(int $uid, int $id, array $b): array
     {
         $f = self::get($uid, $id);
-        $name = array_key_exists('name', $b) ? mb_substr(trim((string)$b['name']), 0, 100) : $f['name'];
+        $name = Http::str($b, 'name', 100) ?? $f['name'];
         if ($name === '') throw new ApiError(422, 'name_required');
         // Если переименовали стандартную папку — она больше не переводится автоматически
         $key = ($f['key_name'] && $name !== $f['name']) ? null : $f['key_name'];
         Db::exec(
             'UPDATE folders SET name = ?, key_name = ?, description = ?, color = ?, icon = ? WHERE id = ? AND user_id = ?',
-            [$name, $key, mb_substr(trim((string)($b['description'] ?? $f['description'])), 0, 255),
+            [$name, $key, Http::str($b, 'description', 255) ?? $f['description'],
              self::color($b['color'] ?? $f['color']), self::icon($b['icon'] ?? $f['icon']), $id, $uid]
         );
         return self::cast(Db::one(
@@ -88,14 +88,14 @@ final class Folders
         return (int)Db::value('SELECT id FROM folders WHERE user_id = ? ORDER BY sort DESC LIMIT 1', [$uid]);
     }
 
-    private static function color(string $c): string
+    private static function color(mixed $c): string
     {
-        return preg_match('/^#[0-9A-Fa-f]{6}$/', $c) ? strtoupper($c) : '#6B7280';
+        return is_string($c) && preg_match('/^#[0-9A-Fa-f]{6}$/', $c) ? strtoupper($c) : '#6B7280';
     }
 
-    private static function icon(string $i): string
+    private static function icon(mixed $i): string
     {
-        return in_array($i, self::ICONS, true) ? $i : 'folder';
+        return is_string($i) && in_array($i, self::ICONS, true) ? $i : 'folder';
     }
 
     private static function cast(array $r): array

@@ -42,8 +42,43 @@ final class Http
         }
     }
 
+    /**
+     * IP клиента для защиты от подбора пароля. IPv6 считаем по сети /64:
+     * у одного абонента обычно целая /64, и он легко меняет последние цифры.
+     */
     public static function clientIp(): string
     {
-        return substr($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0', 0, 45);
+        $ip = (string)($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0');
+        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) && !str_starts_with(strtolower($ip), '::ffff:')) {
+            $bin = inet_pton($ip);
+            if ($bin !== false) return inet_ntop(substr($bin, 0, 8) . str_repeat("\0", 8)) . '/64';
+        }
+        return substr($ip, 0, 45);
+    }
+
+    /** Текстовое поле из запроса: null, если его нет; ошибка 422, если прислали не текст (массив и т.п.). */
+    public static function str(array $b, string $key, int $max = 255): ?string
+    {
+        if (!array_key_exists($key, $b) || $b[$key] === null) return null;
+        $v = $b[$key];
+        if (!is_string($v) && !is_int($v) && !is_float($v)) throw new ApiError(422, 'bad_input', "Field $key must be text");
+        return mb_substr(trim((string)$v), 0, $max);
+    }
+
+    /** Число-идентификатор из запроса (или ошибка 422). */
+    public static function id(array $b, string $key): int
+    {
+        $v = $b[$key] ?? null;
+        if (is_int($v) || (is_string($v) && ctype_digit($v))) return (int)$v;
+        throw new ApiError(422, 'bad_input', "Field $key must be a number");
+    }
+
+    /** Размер из php.ini ("110M", "1G") в байтах. */
+    public static function iniBytes(string $key): int
+    {
+        $v = trim((string)ini_get($key));
+        if ($v === '') return 0;
+        $n = (int)$v;
+        return match (strtolower(substr($v, -1))) { 'g' => $n << 30, 'm' => $n << 20, 'k' => $n << 10, default => $n };
     }
 }

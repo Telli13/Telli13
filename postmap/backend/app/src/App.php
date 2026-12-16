@@ -54,17 +54,19 @@ final class App
 
         switch ("$m $path") {
             case 'POST /logout': Auth::logout(); Http::json(['ok' => true]);
+            case 'POST /logout-all': Auth::logoutAll($uid); Http::json(['ok' => true]);
             case 'GET /me': Http::json(Auth::publicUser($uid));
             case 'PATCH /me':
                 $b = Http::body();
-                if (isset($b['lang']) && in_array($b['lang'], I18n::LANGS, true)) {
+                if (isset($b['lang']) && is_string($b['lang']) && in_array($b['lang'], I18n::LANGS, true)) {
                     Db::exec('UPDATE users SET lang = ? WHERE id = ?', [$b['lang'], $uid]);
                     // стандартные папки переименовываются на новом языке
                     foreach (Db::all('SELECT id, key_name FROM folders WHERE user_id = ? AND key_name IS NOT NULL', [$uid]) as $f) {
                         Db::exec('UPDATE folders SET name = ? WHERE id = ?', [I18n::folderName($f['key_name'], $b['lang']), $f['id']]);
                     }
                 }
-                if (isset($b['name'])) Db::exec('UPDATE users SET name = ? WHERE id = ?', [mb_substr(trim((string)$b['name']), 0, 100), $uid]);
+                $name = Http::str($b, 'name', 100);
+                if ($name !== null) Db::exec('UPDATE users SET name = ? WHERE id = ?', [$name, $uid]);
                 Http::json(Auth::publicUser($uid));
             case 'POST /password': Auth::changePassword($uid, Http::body()); Http::json(['ok' => true]);
 

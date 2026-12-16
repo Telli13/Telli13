@@ -39,6 +39,7 @@ final class Db
     private const MIGRATIONS = [
         1 => 'schema.sql',                         // этап 1: все таблицы
         2 => 'migrations/002_stage2_prep.sql',     // гарантия/оферта, тариф, таблица напоминаний
+        3 => 'migrations/003_login_attempts_user.sql', // лимит неудачных входов на аккаунт
     ];
 
     /** Ошибки MySQL, которые значат «это уже сделано» (если прошлая миграция оборвалась на середине). */

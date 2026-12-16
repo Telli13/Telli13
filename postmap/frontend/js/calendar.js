@@ -1,51 +1,92 @@
 // «Добавить в календарь»: ссылка Google Календаря или файл .ics.
 const pad = (n) => String(n).padStart(2, '0');
 const compact = (date) => date.replaceAll('-', '');
-const nextDay = (date) => {
-  const d = new Date(date + 'T12:00:00');
-  d.setDate(d.getDate() + 1);
-  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`;
-};
-const time = (t) => (t || '').replace(':', '').padEnd(4, '0') + '00';
-const plusHour = (t) => {
-  const [h, m] = t.split(':').map(Number);
-  return `${pad(Math.min(23, h + 1))}:${pad(m || 0)}`;
-};
+const TZ = 'Europe/Amsterdam'; // письма из Нидерландов: время в них — местное
 
-/** ev = { title, date: 'YYYY-MM-DD', time?: 'HH:MM', end_time?, location?, details? } */
-function range(ev) {
-  if (ev.time && /^\d{1,2}:\d{2}$/.test(ev.time)) {
-    const end = ev.end_time && /^\d{1,2}:\d{2}$/.test(ev.end_time) ? ev.end_time : plusHour(ev.time);
-    return { allDay: false, start: `${compact(ev.date)}T${time(ev.time.padStart(5, '0'))}`, end: `${compact(ev.date)}T${time(end.padStart(5, '0'))}` };
-  }
-  return { allDay: true, start: compact(ev.date), end: nextDay(ev.date) };
+function addDays(date, n) {
+  const d = new Date(date + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
 }
+const hhmm = (t) => (/^\d{1,2}:\d{2}$/.test(t || '') ? t.padStart(5, '0') : null);
+
+/**
+ * ev = { title, date: 'YYYY-MM-DD', time?: 'HH:MM', end_time?, location?, details? }
+ * Возвращает начало/конец: весь день или время. Конец всегда позже начала
+ * (встреча в 23:30 без конца → до 00:30 следующего дня).
+ */
+function range(ev) {
+  const start = hhmm(ev.time);
+  if (!start) return { allDay: true, startDate: ev.date, endDate: addDays(ev.date, 1) };
+  let end = hhmm(ev.end_time);
+  let endDate = ev.date;
+  if (!end || end <= start) {
+    if (end && end <= start) endDate = addDays(ev.date, 1); // конец после полуночи
+    else {
+      const [h, m] = start.split(':').map(Number);
+      end = `${pad((h + 1) % 24)}:${pad(m)}`;
+      if (h + 1 >= 24) endDate = addDays(ev.date, 1);
+    }
+  }
+  return { allDay: false, startDate: ev.date, start, endDate, end };
+}
+
+/** Местное время в Амстердаме → момент времени (UTC), с учётом летнего/зимнего времени. */
+function amsterdamToUtc(date, time) {
+  const [y, mo, d] = date.split('-').map(Number);
+  const [h, mi] = time.split(':').map(Number);
+  const want = Date.UTC(y, mo - 1, d, h, mi);
+  const fmt = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+  const wall = (ms) => {
+    const p = Object.fromEntries(fmt.formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+    return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute);
+  };
+  let guess = want - (wall(want) - want);
+  guess = want - (wall(guess) - guess); // второй шаг — на случай перехода на летнее время
+  return new Date(guess);
+}
+const utcStamp = (d) => `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}T${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}00Z`;
 
 export function googleCalendarUrl(ev) {
   const r = range(ev);
-  const p = new URLSearchParams({ action: 'TEMPLATE', text: ev.title, dates: `${r.start}/${r.end}`, details: ev.details || '' });
+  const dates = r.allDay ? `${compact(r.startDate)}/${compact(r.endDate)}`
+    : `${utcStamp(amsterdamToUtc(r.startDate, r.start))}/${utcStamp(amsterdamToUtc(r.endDate, r.end))}`;
+  const p = new URLSearchParams({ action: 'TEMPLATE', text: ev.title, dates, details: ev.details || '' });
   if (ev.location) p.set('location', ev.location);
-  if (!r.allDay) p.set('ctz', 'Europe/Amsterdam');
   return `https://calendar.google.com/calendar/render?${p}`;
 }
 
-const esc = (s) => String(s || '').replace(/[\;,]/g, (c) => '\\' + c).replace(/\n/g, '\\n');
+// Текст в .ics: экранировать \ ; , и переводы строк
+const esc = (s) => String(s || '').replace(/[\\;,]/g, (c) => '\\' + c).replace(/\r?\n/g, '\\n');
+
+/** Строки .ics не длиннее 75 байт: длинные переносятся, продолжение начинается с пробела. */
+function fold(line) {
+  const enc = new TextEncoder();
+  const out = [];
+  let cur = '', bytes = 0;
+  for (const ch of line) {
+    const n = enc.encode(ch).length;
+    if (bytes + n > (out.length ? 74 : 75)) { out.push(cur); cur = ''; bytes = 0; }
+    cur += ch; bytes += n;
+  }
+  out.push(cur);
+  return out.join('\r\n ');
+}
 
 export function downloadIcs(ev) {
   const r = range(ev);
-  const now = new Date();
-  const stamp = `${now.getUTCFullYear()}${pad(now.getUTCMonth() + 1)}${pad(now.getUTCDate())}T${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}00Z`;
   const lines = [
     'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//PostMap//RU', 'CALSCALE:GREGORIAN', 'BEGIN:VEVENT',
-    `UID:${crypto.randomUUID ? crypto.randomUUID() : Date.now()}@postmap`, `DTSTAMP:${stamp}`,
-    r.allDay ? `DTSTART;VALUE=DATE:${r.start}` : `DTSTART;TZID=Europe/Amsterdam:${r.start}`,
-    r.allDay ? `DTEND;VALUE=DATE:${r.end}` : `DTEND;TZID=Europe/Amsterdam:${r.end}`,
+    `UID:${crypto.randomUUID ? crypto.randomUUID() : Date.now()}@postmap`, `DTSTAMP:${utcStamp(new Date())}`,
+    // время — в UTC (с «Z»): так его одинаково поймёт любой календарь, без описания часовых поясов
+    r.allDay ? `DTSTART;VALUE=DATE:${compact(r.startDate)}` : `DTSTART:${utcStamp(amsterdamToUtc(r.startDate, r.start))}`,
+    r.allDay ? `DTEND;VALUE=DATE:${compact(r.endDate)}` : `DTEND:${utcStamp(amsterdamToUtc(r.endDate, r.end))}`,
     `SUMMARY:${esc(ev.title)}`, `DESCRIPTION:${esc(ev.details)}`,
     ...(ev.location ? [`LOCATION:${esc(ev.location)}`] : []),
     'BEGIN:VALARM', 'TRIGGER:-P1D', 'ACTION:DISPLAY', `DESCRIPTION:${esc(ev.title)}`, 'END:VALARM',
     'END:VEVENT', 'END:VCALENDAR',
   ];
-  const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
+  const blob = new Blob([lines.map(fold).join('\r\n') + '\r\n'], { type: 'text/calendar;charset=utf-8' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = `${(ev.title || 'event').replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 40)}.ics`;
@@ -53,3 +94,5 @@ export function downloadIcs(ev) {
   a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
+
+export const _test = { range, amsterdamToUtc, fold, esc, utcStamp };

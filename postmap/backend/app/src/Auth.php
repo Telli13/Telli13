@@ -18,17 +18,17 @@ final class Auth
         if ($expected === '' || $expected === 'change-me-to-something-long') {
             throw new ApiError(500, 'setup_token_not_configured');
         }
-        self::throttle();
-        if (!hash_equals($expected, (string)($b['setup_token'] ?? ''))) {
-            self::recordFailure();
+        $attempt = self::attempt(null);
+        if (!hash_equals($expected, Http::str($b, 'setup_token', 500) ?? '')) {
             throw new ApiError(403, 'wrong_setup_token');
         }
-        $password = (string)($b['password'] ?? '');
+        self::attemptOk($attempt);
+        $password = (string)Http::str($b, 'password', 1000);
         if (mb_strlen($password) < 8) throw new ApiError(422, 'password_too_short');
         $lang = in_array($b['lang'] ?? '', I18n::LANGS, true) ? $b['lang'] : 'ru';
         $uid = Db::insert(
             'INSERT INTO users (name, password_hash, lang) VALUES (?, ?, ?)',
-            [mb_substr(trim((string)($b['name'] ?? '')), 0, 100), password_hash($password, PASSWORD_DEFAULT), $lang]
+            [Http::str($b, 'name', 100) ?? '', password_hash($password, PASSWORD_DEFAULT), $lang]
         );
         Folders::createDefaults($uid);
         return self::issueToken($uid);
@@ -36,9 +36,8 @@ final class Auth
 
     public static function login(array $b): array
     {
-        self::throttle();
-        $password = (string)($b['password'] ?? '');
-        $email = trim((string)($b['email'] ?? ''));
+        $password = Http::str($b, 'password', 1000) ?? '';
+        $email = Http::str($b, 'email', 190) ?? '';
         if ($email !== '') {
             $users = Db::all('SELECT * FROM users WHERE email = ?', [$email]);
         } else {
@@ -46,26 +45,41 @@ final class Auth
             if (count($users) !== 1) $users = []; // несколько пользователей — нужен email
         }
         $user = $users[0] ?? null;
+        // Попытку записываем ДО проверки пароля: так параллельные запросы не обойдут лимит
+        $attempt = self::attempt($user ? (int)$user['id'] : null);
         if (!$user || !password_verify($password, $user['password_hash'])) {
-            self::recordFailure();
             usleep(400000);
             throw new ApiError(401, 'wrong_password');
         }
+        self::attemptOk($attempt);
         if (password_needs_rehash($user['password_hash'], PASSWORD_DEFAULT)) {
             Db::exec('UPDATE users SET password_hash = ? WHERE id = ?', [password_hash($password, PASSWORD_DEFAULT), $user['id']]);
         }
         return self::issueToken((int)$user['id']);
     }
 
+    /** Смена пароля. Все другие устройства выходят, текущее остаётся. */
     public static function changePassword(int $uid, array $b): void
     {
         $user = Db::one('SELECT * FROM users WHERE id = ?', [$uid]);
-        if (!password_verify((string)($b['old_password'] ?? ''), $user['password_hash'])) {
+        if (!password_verify(Http::str($b, 'old_password', 1000) ?? '', $user['password_hash'])) {
             throw new ApiError(401, 'wrong_password');
         }
-        $new = (string)($b['new_password'] ?? '');
+        $new = Http::str($b, 'new_password', 1000) ?? '';
         if (mb_strlen($new) < 8) throw new ApiError(422, 'password_too_short');
         Db::exec('UPDATE users SET password_hash = ? WHERE id = ?', [password_hash($new, PASSWORD_DEFAULT), $uid]);
+        Db::exec('DELETE FROM auth_tokens WHERE user_id = ? AND token_hash <> ?', [$uid, self::currentHash()]);
+    }
+
+    /** «Выйти на всех устройствах» (и на этом тоже). */
+    public static function logoutAll(int $uid): void
+    {
+        Db::exec('DELETE FROM auth_tokens WHERE user_id = ?', [$uid]);
+    }
+
+    private static function currentHash(): string
+    {
+        return hash('sha256', (string)($_SERVER['HTTP_X_AUTH_TOKEN'] ?? ''));
     }
 
     private static function issueToken(int $uid): array
@@ -98,8 +112,7 @@ final class Auth
 
     public static function logout(): void
     {
-        $token = $_SERVER['HTTP_X_AUTH_TOKEN'] ?? '';
-        Db::exec('DELETE FROM auth_tokens WHERE token_hash = ?', [hash('sha256', $token)]);
+        Db::exec('DELETE FROM auth_tokens WHERE token_hash = ?', [self::currentHash()]);
     }
 
     public static function publicUser(int $uid): array
@@ -109,19 +122,26 @@ final class Auth
         return $u;
     }
 
-    /** Не больше 10 неудачных попыток за 15 минут с одного адреса. */
-    private static function throttle(): void
+    /**
+     * Защита от подбора пароля. Попытка записывается сразу, до проверки пароля.
+     * Лимиты за 15 минут: 10 с одного адреса (IPv6 — сеть /64) и 30 на один аккаунт с любых адресов.
+     * Возвращает id записи — при успешном входе она удаляется (attemptOk).
+     */
+    private static function attempt(?int $uid): int
     {
-        $n = (int)Db::value(
-            'SELECT COUNT(*) FROM login_attempts WHERE ip = ? AND attempted_at > DATE_SUB(NOW(), INTERVAL 15 MINUTE)',
-            [Http::clientIp()]
-        );
-        if ($n >= 10) throw new ApiError(429, 'too_many_attempts');
+        Db::exec('DELETE FROM login_attempts WHERE attempted_at < DATE_SUB(NOW(), INTERVAL 1 DAY)');
+        $ip = Http::clientIp();
+        $id = Db::insert('INSERT INTO login_attempts (ip, user_id) VALUES (?, ?)', [$ip, $uid]);
+        $byIp = (int)Db::value(
+            'SELECT COUNT(*) FROM login_attempts WHERE ip = ? AND attempted_at > DATE_SUB(NOW(), INTERVAL 15 MINUTE)', [$ip]);
+        $byUser = $uid === null ? 0 : (int)Db::value(
+            'SELECT COUNT(*) FROM login_attempts WHERE user_id = ? AND attempted_at > DATE_SUB(NOW(), INTERVAL 15 MINUTE)', [$uid]);
+        if ($byIp > 10 || $byUser > 30) throw new ApiError(429, 'too_many_attempts');
+        return $id;
     }
 
-    private static function recordFailure(): void
+    private static function attemptOk(int $id): void
     {
-        Db::exec('INSERT INTO login_attempts (ip) VALUES (?)', [Http::clientIp()]);
-        Db::exec('DELETE FROM login_attempts WHERE attempted_at < DATE_SUB(NOW(), INTERVAL 1 DAY)');
+        Db::exec('DELETE FROM login_attempts WHERE id = ?', [$id]);
     }
 }

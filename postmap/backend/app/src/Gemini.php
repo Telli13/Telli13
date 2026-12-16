@@ -24,26 +24,14 @@ final class Gemini
         if ($key === '') throw new ApiError(500, 'ai_key_missing');
         $model = Env::get('GEMINI_MODEL', 'gemini-3.8-flash');
 
-        $parts = [['text' => self::prompt($folders, $examples, $lang)]];
-        foreach ($files as $f) {
-            $parts[] = ['inlineData' => ['mimeType' => $f['mime'], 'data' => base64_encode(file_get_contents($f['path']))]];
-        }
-        $refs = array_column($folders, 'ref');
-        $body = [
-            'contents' => [['role' => 'user', 'parts' => $parts]],
-            'generationConfig' => [
-                'temperature' => 0.1,
-                'responseMimeType' => 'application/json',
-                'responseSchema' => self::schema($refs),
-            ],
-        ];
+        $body = self::requestBody($files, $folders, $examples, $lang);
 
         $ch = curl_init(sprintf(self::URL, rawurlencode($model)));
         curl_setopt_array($ch, [
             CURLOPT_POST => true,
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'x-goog-api-key: ' . $key],
-            CURLOPT_POSTFIELDS => json_encode($body, JSON_UNESCAPED_UNICODE),
+            CURLOPT_POSTFIELDS => $body,
             CURLOPT_TIMEOUT => 120,
             CURLOPT_CONNECTTIMEOUT => 15,
         ]);
@@ -51,6 +39,7 @@ final class Gemini
         $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $err = curl_error($ch);
         curl_close($ch);
+        unset($body);
 
         if ($raw === false) throw new ApiError(502, 'ai_unreachable', $err);
         $resp = json_decode($raw, true);
@@ -64,13 +53,61 @@ final class Gemini
             };
             throw new ApiError(502, $errCode, "Gemini HTTP $code: $msg");
         }
+        // Google мог отказаться отвечать (фильтры безопасности) или оборвать ответ
+        if (!empty($resp['promptFeedback']['blockReason'])) {
+            throw new ApiError(502, 'ai_blocked', 'Prompt blocked: ' . $resp['promptFeedback']['blockReason']);
+        }
+        $cand = $resp['candidates'][0] ?? null;
+        if (!$cand) throw new ApiError(502, 'ai_blocked', 'No candidates in Gemini answer');
+        $finish = (string)($cand['finishReason'] ?? '');
+        if (in_array($finish, ['SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'SPII', 'IMAGE_SAFETY'], true)) {
+            throw new ApiError(502, 'ai_blocked', "Gemini finishReason $finish");
+        }
         $text = '';
-        foreach ($resp['candidates'][0]['content']['parts'] ?? [] as $p) {
+        foreach ($cand['content']['parts'] ?? [] as $p) {
             if (empty($p['thought']) && isset($p['text'])) $text .= $p['text'];
         }
         $data = json_decode(trim($text), true);
-        if (!is_array($data)) throw new ApiError(502, 'ai_bad_answer', substr($text, 0, 300));
+        if (!is_array($data)) {
+            if ($finish === 'MAX_TOKENS') throw new ApiError(502, 'ai_truncated', 'Gemini answer cut off (MAX_TOKENS)');
+            throw new ApiError(502, 'ai_bad_answer', "finishReason $finish: " . substr($text, 0, 300));
+        }
         return $data;
+    }
+
+    /**
+     * Тело запроса собираем по кусочкам: base64 большого PDF/фото сразу дописывается в строку,
+     * без лишних копий (json_encode огромного массива занимал ~3 размера файла в памяти).
+     */
+    private static function requestBody(array $files, array $folders, array $examples, string $lang): string
+    {
+        $limit = Http::iniBytes('memory_limit');
+        if ($limit > 0 && $limit < (256 << 20)) @ini_set('memory_limit', '256M'); // если хостинг разрешает
+        $body = '{"contents":[{"role":"user","parts":[' . json_encode(['text' => self::prompt($folders, $examples, $lang)], JSON_UNESCAPED_UNICODE);
+        foreach ($files as $f) {
+            $fh = @fopen($f['path'], 'rb');
+            if (!$fh) throw new ApiError(500, 'storage_not_readable');
+            $body .= ',{"inlineData":{"mimeType":' . json_encode($f['mime']) . ',"data":"';
+            // читаем кусками, кратными 3 байтам, — тогда base64 кусков можно просто склеить
+            // (в base64 нет символов, которые нужно экранировать в JSON)
+            while (!feof($fh)) {
+                $chunk = fread($fh, 3 * 262144);
+                if ($chunk === false) break;
+                while (strlen($chunk) % 3 !== 0 && !feof($fh)) {
+                    $more = fread($fh, 3 - strlen($chunk) % 3);
+                    if ($more === false || $more === '') break;
+                    $chunk .= $more;
+                }
+                $body .= base64_encode($chunk);
+            }
+            fclose($fh);
+            $body .= '"}}';
+        }
+        // Температуру не задаём: для Gemini 3 Google советует оставлять значение по умолчанию
+        return $body . ']}],"generationConfig":' . json_encode([
+            'responseMimeType' => 'application/json',
+            'responseSchema' => self::schema(array_column($folders, 'ref')),
+        ], JSON_UNESCAPED_UNICODE) . '}';
     }
 
     private static function prompt(array $folders, array $examples, string $lang): string

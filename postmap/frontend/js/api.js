@@ -27,6 +27,7 @@ async function request(method, path, body, { raw = false } = {}) {
   }
   if (res.status === 401 && !path.startsWith('/login') && !path.startsWith('/setup')) {
     auth.token = null;
+    clearFileCache();
     onUnauthorized();
   }
   if (!res.ok) {
@@ -45,12 +46,23 @@ export const api = {
   del: (p) => request('DELETE', p),
   upload: (p, formData) => request('POST', p, formData),
   /** Файл письма как blob — с проверкой входа (прямые ссылки не работают). */
+  async fileBlob(id) {
+    if (!fileCache.has(id)) {
+      const p = request('GET', `/files/${id}`, undefined, { raw: true })
+        .then((res) => res.blob()).then((blob) => ({ blob, url: URL.createObjectURL(blob) }));
+      fileCache.set(id, p);
+      p.catch(() => fileCache.delete(id));
+    }
+    return (await fileCache.get(id)).blob;
+  },
   async fileUrl(id) {
-    if (fileCache.has(id)) return fileCache.get(id);
-    const res = await request('GET', `/files/${id}`, undefined, { raw: true });
-    const url = URL.createObjectURL(await res.blob());
-    fileCache.set(id, url);
-    return url;
+    await api.fileBlob(id);
+    return (await fileCache.get(id)).url;
   },
 };
+// Файлы писем живут только в памяти этой вкладки. При выходе — стираем.
 const fileCache = new Map();
+export function clearFileCache() {
+  for (const p of fileCache.values()) p.then((f) => URL.revokeObjectURL(f.url)).catch(() => {});
+  fileCache.clear();
+}

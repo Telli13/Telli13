@@ -2,10 +2,11 @@
 import { api } from './api.js';
 import { t } from './i18n.js';
 import { icon } from './icons.js';
-import { openSheet, esc, toastError, showReading, hideReading, afterUpload } from './app.js';
+import { openSheet, esc, toast, toastError, showReading, hideReading, afterUpload } from './app.js';
 
 const MAX_SIDE = 2200;   // уменьшаем фото: быстрее загрузка, ИИ читает так же хорошо
 const QUALITY = 0.85;
+const MAX_LETTER_MB = Number(window.POSTMAP_CONFIG?.maxLetterMb) || 25; // как MAX_LETTER_MB в .env
 
 /** Сжимает фото в JPEG. PDF и то, что браузер не умеет открыть (HEIC), отправляется как есть. */
 async function prepare(file) {
@@ -73,17 +74,24 @@ export function openScanner(initial = []) {
     pick.onchange = () => { add([...pick.files]); pick.value = ''; };
 
     send.onclick = async () => {
+      const total = pages.reduce((sum, p) => sum + p.file.size, 0);
+      if (total > MAX_LETTER_MB * 1024 * 1024) {
+        toast(t('scan.tooBig', { mb: (total / 1048576).toFixed(1), max: MAX_LETTER_MB }), true);
+        return;
+      }
       const fd = new FormData();
       pages.forEach((p, i) => fd.append('files[]', p.file, p.file.name || `page-${i + 1}.jpg`));
-      close();
-      showReading();
+      send.disabled = true;
+      showReading(); // лист остаётся открытым под заставкой: если не получится, страницы не пропадут
       try {
         const letter = await api.upload('/letters', fd);
         hideReading();
+        close();
         pages.forEach((p) => URL.revokeObjectURL(p.url));
         await afterUpload(letter);
       } catch (e) {
         hideReading();
+        send.disabled = false;
         toastError(e);
       }
     };

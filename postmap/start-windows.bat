@@ -12,5 +12,5 @@ if not exist "backend\.env" (
 echo PostMap запущен: откройте в браузере http://localhost:8080
 echo Чтобы остановить — закройте это окно.
 start "" http://localhost:8080
-"%PHP%" -d upload_max_filesize=25M -d post_max_size=110M -d memory_limit=512M -S localhost:8080 dev-server.php
+"%PHP%" -d upload_max_filesize=20M -d post_max_size=30M -d memory_limit=256M -S localhost:8080 dev-server.php
 pause

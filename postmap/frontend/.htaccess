@@ -8,8 +8,9 @@ DirectoryIndex index.html
   RewriteCond %{HTTPS} !=on
   RewriteCond %{HTTP:X-Forwarded-Proto} !https
   RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
-  # «Поделиться» без service worker — просто открыть приложение
-  RewriteRule ^share-target$ /?share=failed [R=303,L]
+  # «Поделиться» без service worker — просто открыть приложение (работает и в подпапке)
+  RewriteCond %{REQUEST_URI} ^(.*/)share-target$
+  RewriteRule ^share-target$ %1?share=failed [R=303,L]
 </IfModule>
 
 <IfModule mod_headers.c>
@@ -17,6 +18,9 @@ DirectoryIndex index.html
   Header always set Referrer-Policy "no-referrer"
   Header always set X-Frame-Options "DENY"
   Header always set Permissions-Policy "camera=(self), microphone=(), geolocation=()"
+  # Content-Security-Policy: страница может загружать скрипты только со своего сайта.
+  # style 'unsafe-inline' нужен для цветов папок (style="--c:..."); blob: — для фото и PDF писем.
+  Header always set Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; frame-src 'self' blob:; object-src blob:; worker-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
   <FilesMatch "(sw\.js|index\.html|config\.js)$">
     Header set Cache-Control "no-cache"
   </FilesMatch>

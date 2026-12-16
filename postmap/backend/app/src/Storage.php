@@ -85,7 +85,7 @@ final class Storage
         header('Content-Length: ' . filesize($p));
         header('Content-Disposition: inline; filename="' . rawurlencode($f['original_name'] ?: basename($p)) . '"');
         header('X-Content-Type-Options: nosniff');
-        header('Cache-Control: private, max-age=86400');
+        header('Cache-Control: private, no-store'); // без кэша: иначе браузер отдаст файл и без входа
         readfile($p);
         exit;
     }

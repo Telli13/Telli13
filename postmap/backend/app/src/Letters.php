@@ -5,15 +5,28 @@ namespace PostMap;
 
 final class Letters
 {
+    /** SQL: письмо «зависло» — разбор идёт дольше 5 минут. */
+    private const STALE = "(l.status = 'processing' AND l.created_at < NOW() - INTERVAL 5 MINUTE)";
+
     /** Загрузка нового письма (одна или несколько страниц) + сразу анализ. */
     public static function create(int $uid): array
     {
         $files = Storage::incoming();
-        if (!$files) throw new ApiError(422, 'no_files');
+        if (!$files) {
+            // Запрос больше post_max_size: PHP молча выбрасывает все файлы — сообщаем честно
+            $len = (int)($_SERVER['CONTENT_LENGTH'] ?? 0);
+            $max = Http::iniBytes('post_max_size');
+            if ($max > 0 && $len > $max) throw new ApiError(413, 'file_too_large', "Request $len > post_max_size $max");
+            throw new ApiError(422, 'no_files');
+        }
         if (count($files) > 20) throw new ApiError(422, 'too_many_files');
         $mimes = array_map([Storage::class, 'validate'], $files);
+        $total = array_sum(array_map(fn($f) => (int)$f['size'], $files));
+        if ($total > Env::int('MAX_LETTER_MB', 25) * 1024 * 1024) throw new ApiError(413, 'file_too_large', "Letter total $total bytes");
 
+        ignore_user_abort(true); // телефон закрыл приложение — сервер всё равно доделает разбор
         $lid = Db::insert("INSERT INTO letters (user_id, status) VALUES (?, 'processing')", [$uid]);
+        self::guard($uid, $lid);
         foreach ($files as $i => $f) {
             $rel = Storage::save($uid, $f, $mimes[$i]);
             Db::exec(
@@ -29,6 +42,8 @@ final class Letters
     {
         self::row($uid, $lid);
         @set_time_limit(180);
+        ignore_user_abort(true);
+        self::guard($uid, $lid);
         $user = Db::one('SELECT lang FROM users WHERE id = ?', [$uid]);
         $folders = Db::all('SELECT * FROM folders WHERE user_id = ? ORDER BY sort, id', [$uid]);
         $refFolders = array_map(fn($f) => [
@@ -41,8 +56,9 @@ final class Letters
 
         try {
             $ai = Gemini::analyze($files, $refFolders, $examples, $user['lang'] ?? 'ru');
-        } catch (ApiError $e) {
-            Db::exec("UPDATE letters SET status = 'error', error = ? WHERE id = ? AND user_id = ?", [$e->errorCode, $lid, $uid]);
+        } catch (\Throwable $e) {
+            $code = $e instanceof ApiError ? $e->errorCode : 'ai_failed';
+            Db::exec("UPDATE letters SET status = 'error', error = ? WHERE id = ? AND user_id = ?", [$code, $lid, $uid]);
             error_log('[PostMap] AI error: ' . $e->getMessage());
             return self::get($uid, $lid);
         }
@@ -52,10 +68,13 @@ final class Letters
             $id = (int)ltrim((string)$ref, 'f');
             return in_array($id, $validIds, true) ? $id : null;
         };
-        $sender = mb_substr(trim((string)($ai['sender'] ?? '')), 0, 255);
-        $suggested = $toId($ai['folder'] ?? '') ?? Folders::otherId($uid);
-        $confidence = max(0.0, min(1.0, (float)($ai['confidence'] ?? 0)));
-        $alts = array_values(array_unique(array_filter(array_map($toId, (array)($ai['alternatives'] ?? [])),
+        $sender = self::text($ai['sender'] ?? '', 255);
+        $aiFolder = is_string($ai['folder'] ?? null) ? $toId($ai['folder']) : null;
+        $suggested = $aiFolder ?? Folders::otherId($uid);
+        $confidence = is_numeric($ai['confidence'] ?? null) ? max(0.0, min(1.0, (float)$ai['confidence'])) : 0.0;
+        // ИИ не назвал папку (или назвал несуществующую) — не кладём молча, спрашиваем
+        if ($aiFolder === null) $confidence = min($confidence, 0.3);
+        $alts = array_values(array_unique(array_filter(array_map($toId, array_filter((array)($ai['alternatives'] ?? []), 'is_string')),
             fn($id) => $id && $id !== $suggested)));
         $by = 'ai';
 
@@ -83,11 +102,12 @@ final class Letters
                 json_encode(array_slice($alts, 0, 3)), $by, $sender, Rules::normalize($sender),
                 $date,
                 in_array($ai['doc_type'] ?? '', Gemini::DOC_TYPES, true) ? $ai['doc_type'] : 'other',
-                mb_substr((string)($ai['subject'] ?? ''), 0, 255), (string)($ai['summary'] ?? ''),
-                self::j($ai['amounts'] ?? []), self::j($ai['deadlines'] ?? []), self::j($ai['appointments'] ?? []),
+                self::text($ai['subject'] ?? '', 255), self::text($ai['summary'] ?? '', 5000),
+                self::j(self::cleanAmounts($ai['amounts'] ?? [])), self::j(self::cleanDeadlines($ai['deadlines'] ?? [])),
+                self::j(self::cleanAppointments($ai['appointments'] ?? [])),
                 self::date($ai['warranty_until'] ?? null), self::date($ai['offer_valid_until'] ?? null),
-                self::j($ai['references'] ?? []), mb_substr((string)($ai['full_text'] ?? ''), 0, 20000),
-                mb_substr((string)($ai['reason'] ?? ''), 0, 500), $lid, $uid,
+                self::j(self::cleanRefs($ai['references'] ?? [])), self::text($ai['full_text'] ?? '', 20000),
+                self::text($ai['reason'] ?? '', 500), $lid, $uid,
             ]
         );
         return self::get($uid, $lid);
@@ -99,15 +119,18 @@ final class Letters
         $where = ['l.user_id = ?'];
         $p = [$uid];
         if (!empty($q['folder'])) { $where[] = "l.folder_id = ? AND l.status = 'filed'"; $p[] = (int)$q['folder']; }
-        if (!empty($q['status'])) { $where[] = 'l.status = ?'; $p[] = (string)$q['status']; }
-        if (isset($q['q']) && trim((string)$q['q']) !== '') {
+        if (($q['status'] ?? '') === 'stuck') {
+            // «зависшие»: разбор начался больше 5 минут назад и не закончился (сервер упал, нехватка памяти…)
+            $where[] = self::STALE;
+        } elseif (!empty($q['status']) && is_string($q['status'])) { $where[] = 'l.status = ?'; $p[] = $q['status']; }
+        if (isset($q['q']) && is_string($q['q']) && trim($q['q']) !== '') {
             $where[] = '(l.sender LIKE ? OR l.subject LIKE ? OR l.summary LIKE ? OR l.full_text LIKE ? OR l.refs LIKE ? OR l.amounts LIKE ?)';
             $like = '%' . addcslashes(trim((string)$q['q']), '%_\\') . '%';
             array_push($p, $like, $like, $like, $like, $like, $like);
         }
         $limit = min(200, max(1, (int)($q['limit'] ?? 100)));
         $rows = Db::all(
-            'SELECT l.*, (SELECT COUNT(*) FROM letter_files lf WHERE lf.letter_id = l.id) AS page_count
+            'SELECT l.*, (SELECT COUNT(*) FROM letter_files lf WHERE lf.letter_id = l.id) AS page_count, ' . self::STALE . ' AS stale
              FROM letters l WHERE ' . implode(' AND ', $where) .
             " ORDER BY COALESCE(l.letter_date, DATE(l.created_at)) DESC, l.id DESC LIMIT $limit",
             $p
@@ -131,7 +154,7 @@ final class Letters
     {
         $r = self::row($uid, $lid);
         if (array_key_exists('folder_id', $b)) {
-            $folder = Folders::get($uid, (int)$b['folder_id']);
+            $folder = Folders::get($uid, Http::id($b, 'folder_id'));
             $fid = (int)$folder['id'];
             $changed = (int)$r['folder_id'] !== $fid || $r['status'] !== 'filed';
             Db::exec("UPDATE letters SET folder_id = ?, status = 'filed', classified_by = 'user' WHERE id = ? AND user_id = ?", [$fid, $lid, $uid]);
@@ -140,14 +163,14 @@ final class Letters
             }
         }
         foreach (['sender' => 255, 'subject' => 255, 'summary' => 5000] as $field => $max) {
-            if (array_key_exists($field, $b)) {
-                $v = mb_substr(trim((string)$b[$field]), 0, $max);
+            $v = Http::str($b, $field, $max);
+            if ($v !== null) {
                 Db::exec("UPDATE letters SET $field = ? WHERE id = ? AND user_id = ?", [$v, $lid, $uid]);
                 if ($field === 'sender') Db::exec('UPDATE letters SET sender_norm = ? WHERE id = ? AND user_id = ?', [Rules::normalize($v), $lid, $uid]);
             }
         }
         if (array_key_exists('letter_date', $b)) {
-            $d = (string)$b['letter_date'];
+            $d = Http::str($b, 'letter_date', 10) ?? '';
             Db::exec('UPDATE letters SET letter_date = ? WHERE id = ? AND user_id = ?', [self::date($d), $lid, $uid]);
         }
         return self::get($uid, $lid);
@@ -188,15 +211,97 @@ final class Letters
 
     private static function row(int $uid, int $lid): array
     {
-        $r = Db::one('SELECT * FROM letters WHERE id = ? AND user_id = ?', [$lid, $uid]);
+        $r = Db::one('SELECT l.*, ' . self::STALE . ' AS stale FROM letters l WHERE l.id = ? AND l.user_id = ?', [$lid, $uid]);
         if (!$r) throw new ApiError(404, 'letter_not_found');
         return $r;
+    }
+
+    /**
+     * Если PHP оборвался посреди разбора (нехватка памяти, тайм-аут), письмо не должно навсегда
+     * остаться «в обработке» и пропасть из списков — помечаем его ошибкой с кнопкой «Повторить».
+     */
+    private static function guard(int $uid, int $lid): void
+    {
+        register_shutdown_function(static function () use ($uid, $lid) {
+            try {
+                Db::exec("UPDATE letters SET status = 'error', error = 'ai_interrupted' WHERE id = ? AND user_id = ? AND status = 'processing'",
+                    [$lid, $uid]);
+            } catch (\Throwable $e) {
+                error_log('[PostMap] cannot mark interrupted letter ' . $lid . ': ' . $e->getMessage());
+            }
+        });
+    }
+
+    /** Текст от ИИ: только строки/числа, обрезка по длине. */
+    private static function text(mixed $v, int $max): string
+    {
+        return is_string($v) || is_int($v) || is_float($v) ? mb_substr(trim((string)$v), 0, $max) : '';
+    }
+
+    private static function items(mixed $v): array
+    {
+        return is_array($v) ? array_slice(array_values(array_filter($v, 'is_array')), 0, 20) : [];
+    }
+
+    private static function time(mixed $v): ?string
+    {
+        if (!is_string($v) || !preg_match('/^(\d{1,2}):(\d{2})$/', trim($v), $m)) return null;
+        return ((int)$m[1] <= 23 && (int)$m[2] <= 59) ? sprintf('%02d:%02d', $m[1], $m[2]) : null;
+    }
+
+    private static function cleanAmounts(mixed $v): array
+    {
+        $out = [];
+        foreach (self::items($v) as $a) {
+            if (!is_numeric($a['amount'] ?? null)) continue;
+            $cur = strtoupper(self::text($a['currency'] ?? '', 3));
+            $out[] = ['label' => self::text($a['label'] ?? '', 120), 'amount' => round((float)$a['amount'], 2),
+                'currency' => preg_match('/^[A-Z]{3}$/', $cur) ? $cur : 'EUR'];
+        }
+        return $out;
+    }
+
+    private static function cleanDeadlines(mixed $v): array
+    {
+        $out = [];
+        foreach (self::items($v) as $d) {
+            $date = self::date($d['date'] ?? null);
+            if (!$date) continue;
+            $kind = $d['kind'] ?? 'other';
+            $out[] = ['date' => $date, 'label' => self::text($d['label'] ?? '', 120),
+                'kind' => in_array($kind, ['payment', 'response', 'other'], true) ? $kind : 'other'];
+        }
+        return $out;
+    }
+
+    private static function cleanAppointments(mixed $v): array
+    {
+        $out = [];
+        foreach (self::items($v) as $a) {
+            $date = self::date($a['date'] ?? null);
+            if (!$date) continue;
+            $loc = self::text($a['location'] ?? '', 255);
+            $out[] = ['date' => $date, 'time' => self::time($a['time'] ?? null), 'end_time' => self::time($a['end_time'] ?? null),
+                'location' => $loc !== '' ? $loc : null, 'label' => self::text($a['label'] ?? '', 120)];
+        }
+        return $out;
+    }
+
+    private static function cleanRefs(mixed $v): array
+    {
+        $out = [];
+        foreach (self::items($v) as $r) {
+            $val = self::text($r['value'] ?? '', 200);
+            if ($val !== '') $out[] = ['label' => self::text($r['label'] ?? '', 120), 'value' => $val];
+        }
+        return $out;
     }
 
     /** Дата 'YYYY-MM-DD' (настоящая, не 2025-02-31) или null. */
     private static function date(mixed $v): ?string
     {
-        $s = trim((string)$v);
+        if (!is_string($v)) return null;
+        $s = trim($v);
         if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $s, $m)) return null;
         return checkdate((int)$m[2], (int)$m[3], (int)$m[1]) ? $s : null;
     }
@@ -229,6 +334,7 @@ final class Letters
             'error' => $r['error'],
             'created_at' => $r['created_at'],
             'page_count' => isset($r['page_count']) ? (int)$r['page_count'] : null,
+            'stale' => !empty($r['stale']),
         ];
         if ($full) {
             $out['references'] = json_decode($r['refs'] ?? '[]', true) ?: [];
