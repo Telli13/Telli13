@@ -2,3 +2,6 @@ __pycache__/
 .DS_Store
 android/build/
 android/*.keystore
+postmap/backend/.env
+postmap/backend/storage/uploads/*
+!postmap/backend/storage/uploads/.gitkeep
