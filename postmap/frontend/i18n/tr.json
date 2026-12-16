@@ -159,6 +159,7 @@
   "err.ai_unreachable": "Sunucu yapay zekâya bağlanamadı.",
   "err.ai_bad_answer": "Yapay zekânın yanıtı anlaşılmadı. Tekrar dene.",
   "err.db_connect_failed": "Veritabanına bağlanılamıyor. MySQL'i ve .env ayarlarını kontrol et.",
+  "err.not_installed": "PostMap henüz kurulmadı. Bu sitede …/api/install adresini açın.",
   "err.storage_not_writable": "Sunucu dosyayı kaydedemiyor (storage klasörü için izin yok).",
   "err.cannot_delete_other": "“Diğer” klasörü silinemez.",
   "err.name_required": "Bir ad gir.",

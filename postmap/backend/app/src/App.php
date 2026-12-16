@@ -11,8 +11,15 @@ final class App
         header('X-Content-Type-Options: nosniff');
         header('Referrer-Policy: no-referrer');
         try {
+            $path = self::path();
+            // Без базы и без входа: проверка «жив ли сервер» и одноразовый установщик
+            if ($path === '/health') {
+                Http::json(['ok' => true, 'php' => PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION, 'installed' => Installer::installed()]);
+            }
+            if ($path === '/install') Installer::handle();
+            if (Installer::pending()) throw new ApiError(503, 'not_installed');
             Http::cors();
-            self::dispatch($_SERVER['REQUEST_METHOD'] ?? 'GET', self::path());
+            self::dispatch($_SERVER['REQUEST_METHOD'] ?? 'GET', $path);
         } catch (ApiError $e) {
             if ($e->status >= 500) error_log('[PostMap] ' . $e->errorCode . ': ' . $e->getMessage());
             $out = ['error' => $e->errorCode];

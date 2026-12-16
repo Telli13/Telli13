@@ -157,6 +157,7 @@
   "err.ai_unreachable": "The server could not reach the AI.",
   "err.ai_bad_answer": "The AI gave an unclear answer. Try again.",
   "err.db_connect_failed": "No database connection. Check MySQL and .env.",
+  "err.not_installed": "PostMap is not installed yet. Open …/api/install on this site.",
   "err.storage_not_writable": "The server cannot save the file (storage folder permissions).",
   "err.cannot_delete_other": "The “Other” folder cannot be deleted.",
   "err.name_required": "Enter a name.",

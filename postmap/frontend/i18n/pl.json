@@ -161,6 +161,7 @@
   "err.ai_unreachable": "Serwer nie mógł połączyć się z AI.",
   "err.ai_bad_answer": "AI odpowiedziała niezrozumiale. Spróbuj jeszcze raz.",
   "err.db_connect_failed": "Brak połączenia z bazą danych. Sprawdź MySQL i ustawienia w .env.",
+  "err.not_installed": "PostMap nie jest jeszcze zainstalowany. Otwórz adres …/api/install tej strony.",
   "err.storage_not_writable": "Serwer nie może zapisać pliku (brak uprawnień do folderu storage).",
   "err.cannot_delete_other": "Folderu „Inne” nie można usunąć.",
   "err.name_required": "Wpisz nazwę.",

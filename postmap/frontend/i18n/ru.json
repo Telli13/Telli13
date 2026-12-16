@@ -158,6 +158,7 @@
   "err.ai_unreachable": "Сервер не смог связаться с ИИ.",
   "err.ai_bad_answer": "ИИ ответил непонятно. Попробуйте ещё раз.",
   "err.db_connect_failed": "Нет связи с базой данных. Проверьте MySQL и настройки в .env.",
+  "err.not_installed": "PostMap ещё не установлен. Откройте адрес …/api/install этого сайта.",
   "err.storage_not_writable": "Сервер не может сохранить файл (нет прав на папку storage).",
   "err.cannot_delete_other": "Папку «Прочее» удалить нельзя.",
   "err.name_required": "Введите название.",

@@ -6,3 +6,4 @@ postmap/backend/.env
 postmap/backend/storage/uploads/*
 !postmap/backend/storage/uploads/.gitkeep
 postmap/dist-demo/
+postmap/dist-vimexx/

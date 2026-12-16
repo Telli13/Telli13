@@ -6,7 +6,22 @@ namespace PostMap;
 /** Разговор с Google Gemini. Ключ берётся только из .env на сервере. */
 final class Gemini
 {
-    private const URL = 'https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent';
+    private const BASE = 'https://generativelanguage.googleapis.com';
+
+    /**
+     * Адрес API Google. Только для автотестов: если рядом с .env лежит файл .test-gemini-base
+     * с адресом на этом же компьютере (http://127.0.0.1:... или http://localhost:...), запросы идут туда.
+     * В сборку для хостинга этот файл не входит.
+     */
+    public static function base(): string
+    {
+        $f = POSTMAP_ROOT . '/.test-gemini-base';
+        if (is_file($f)) {
+            $u = trim((string)file_get_contents($f));
+            if (preg_match('~^http://(127\.0\.0\.1|localhost)(:\d+)?$~', $u)) return $u;
+        }
+        return self::BASE;
+    }
 
     public const DOC_TYPES = ['invoice', 'receipt', 'quote', 'order', 'contract', 'lease', 'tax', 'bank', 'insurance',
         'subscription', 'utility', 'government', 'medical', 'appointment', 'reminder', 'advertising', 'personal', 'other'];
@@ -61,7 +76,7 @@ final class Gemini
     {
         $key = self::key();
         $model = Env::get('GEMINI_MODEL', 'gemini-3.8-flash');
-        $ch = curl_init(sprintf(self::URL, rawurlencode($model)));
+        $ch = curl_init(self::base() . '/v1beta/models/' . rawurlencode($model) . ':generateContent');
         curl_setopt_array($ch, [
             CURLOPT_POST => true,
             CURLOPT_RETURNTRANSFER => true,

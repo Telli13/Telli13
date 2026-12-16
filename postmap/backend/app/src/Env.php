@@ -10,7 +10,14 @@ final class Env
 
     public static function load(string $path): void
     {
-        if (!is_file($path)) return;
+        self::$vars = self::parse($path) + self::$vars;
+    }
+
+    /** Разбирает файл .env в массив, ничего не меняя в памяти. */
+    public static function parse(string $path): array
+    {
+        $out = [];
+        if (!is_file($path)) return $out;
         foreach (file($path, FILE_IGNORE_NEW_LINES) as $line) {
             $line = trim($line);
             if ($line === '' || $line[0] === '#' || !str_contains($line, '=')) continue;
@@ -20,8 +27,26 @@ final class Env
             if (strlen($v) >= 2 && ($v[0] === '"' || $v[0] === "'") && $v[-1] === $v[0]) {
                 $v = substr($v, 1, -1);
             }
-            self::$vars[$k] = $v;
+            $out[$k] = $v;
         }
+        return $out;
+    }
+
+    /** Задать значение в памяти (установщик: сразу после записи .env). */
+    public static function set(string $key, string $value): void
+    {
+        self::$vars[$key] = $value;
+    }
+
+    /**
+     * Значение для записи в .env так, чтобы load() прочитал его обратно ровно таким же.
+     * load() не знает экранирования: он только снимает одинаковые кавычки по краям.
+     * Поэтому «сложное» значение просто заключаем в двойные кавычки. Переводы строк запрещены.
+     */
+    public static function encode(string $value): string
+    {
+        if (preg_match('/[\r\n\0]/', $value)) throw new \InvalidArgumentException('newline in .env value');
+        return preg_match('~^[A-Za-z0-9_.:/@+,-]*$~', $value) ? $value : '"' . $value . '"';
     }
 
     public static function get(string $key, string $default = ''): string

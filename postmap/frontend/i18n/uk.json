@@ -161,6 +161,7 @@
   "err.ai_unreachable": "Сервер не зміг зв’язатися з ШІ.",
   "err.ai_bad_answer": "ШІ відповів незрозуміло. Спробуйте ще раз.",
   "err.db_connect_failed": "Немає зв’язку з базою даних. Перевірте MySQL і налаштування в .env.",
+  "err.not_installed": "PostMap ще не встановлено. Відкрийте адресу …/api/install цього сайту.",
   "err.storage_not_writable": "Сервер не може зберегти файл (немає прав на папку storage).",
   "err.cannot_delete_other": "Папку «Інше» видалити не можна.",
   "err.name_required": "Введіть назву.",

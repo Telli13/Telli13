@@ -23,15 +23,21 @@ final class Auth
             throw new ApiError(403, 'wrong_setup_token');
         }
         self::attemptOk($attempt);
-        $password = (string)Http::str($b, 'password', 1000);
+        $uid = self::createFirstUser(Http::str($b, 'name', 100) ?? '', (string)Http::str($b, 'password', 1000), $b['lang'] ?? null);
+        return self::issueToken($uid);
+    }
+
+    /** Первый пользователь + стандартные папки. Общая часть для /setup и веб-установщика. */
+    public static function createFirstUser(string $name, string $password, mixed $lang): int
+    {
         if (mb_strlen($password) < 8) throw new ApiError(422, 'password_too_short');
-        $lang = I18n::valid($b['lang'] ?? null) ? $b['lang'] : I18n::DEFAULT;
+        $lang = I18n::valid($lang) ? $lang : I18n::DEFAULT;
         $uid = Db::insert(
             'INSERT INTO users (name, password_hash, lang) VALUES (?, ?, ?)',
-            [Http::str($b, 'name', 100) ?? '', password_hash($password, PASSWORD_DEFAULT), $lang]
+            [mb_substr(trim($name), 0, 100), password_hash($password, PASSWORD_DEFAULT), $lang]
         );
         Folders::createDefaults($uid);
-        return self::issueToken($uid);
+        return $uid;
     }
 
     public static function login(array $b): array
