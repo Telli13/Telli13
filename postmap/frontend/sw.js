@@ -1,8 +1,8 @@
 // Service worker: приложение открывается быстро и без интернета (оболочка),
 // и принимает файлы через «Поделиться» на Android. Данные писем НЕ кэшируются.
-const VERSION = 'postmap-v1';
+const VERSION = 'postmap-v2';
 const SHELL = ['./', 'index.html', 'config.js', 'css/app.css', 'js/app.js', 'js/api.js', 'js/i18n.js', 'js/icons.js',
-  'js/calendar.js', 'js/scanner.js', 'js/shared-files.js', 'i18n/ru.json', 'i18n/en.json', 'i18n/nl.json',
+  'js/calendar.js', 'js/scanner.js', 'js/shared-files.js', 'js/theme.js', 'i18n/ru.json', 'i18n/en.json', 'i18n/nl.json',
   'icons/icon-192.png', 'icons/icon.svg', 'manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {

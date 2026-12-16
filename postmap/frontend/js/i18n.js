@@ -14,7 +14,13 @@ export async function loadLang(l) {
 }
 
 export function t(key, vars = {}) {
-  let s = dict[key] ?? fallback[key] ?? key;
+  let s;
+  // Множественное число: folder.count_one / _few / _many / _other (если есть)
+  if (typeof vars.n === 'number') {
+    const form = new Intl.PluralRules(lang).select(vars.n);
+    s = dict[`${key}_${form}`] ?? dict[`${key}_other`];
+  }
+  s = s ?? dict[key] ?? fallback[key] ?? key;
   for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, v);
   return s;
 }

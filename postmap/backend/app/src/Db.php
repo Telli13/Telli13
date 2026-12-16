@@ -8,7 +8,6 @@ use PDO;
 final class Db
 {
     private static ?PDO $pdo = null;
-    private const SCHEMA_VERSION = 1;
 
     public static function pdo(): PDO
     {
@@ -32,19 +31,67 @@ final class Db
         return self::$pdo;
     }
 
-    /** Создаёт таблицы при первом запуске — ничего не нужно делать руками. */
+    /**
+     * Миграции базы: каждая версия применяется один раз, по порядку. Ничего не нужно делать руками —
+     * при первом запросе после обновления кода сервер сам доводит базу до последней версии.
+     * Чтобы изменить структуру: добавьте файл в app/migrations/ и строку в этот список (старые не меняйте!).
+     */
+    private const MIGRATIONS = [
+        1 => 'schema.sql',                         // этап 1: все таблицы
+        2 => 'migrations/002_stage2_prep.sql',     // гарантия/оферта, тариф, таблица напоминаний
+    ];
+
+    /** Ошибки MySQL, которые значат «это уже сделано» (если прошлая миграция оборвалась на середине). */
+    private const ALREADY_DONE = [
+        1050, // таблица уже есть
+        1060, // колонка уже есть
+        1061, // индекс уже есть
+        1826, // внешний ключ уже есть
+    ];
+
     private static function migrate(): void
     {
         $pdo = self::$pdo;
         $pdo->exec('CREATE TABLE IF NOT EXISTS schema_version (version INT NOT NULL) ENGINE=InnoDB');
-        $v = (int)$pdo->query('SELECT COALESCE(MAX(version),0) FROM schema_version')->fetchColumn();
-        if ($v >= self::SCHEMA_VERSION) return;
-        $sql = file_get_contents(dirname(__DIR__) . '/schema.sql');
-        foreach (array_filter(array_map('trim', explode(';', $sql))) as $stmt) {
-            $pdo->exec($stmt);
+        $latest = max(array_keys(self::MIGRATIONS));
+        if (self::schemaVersion() >= $latest) return;
+
+        // Два запроса одновременно не должны мигрировать вместе
+        $locked = (int)$pdo->query("SELECT GET_LOCK('postmap_migrate', 30)")->fetchColumn() === 1;
+        try {
+            $v = self::schemaVersion(); // могла обновить другая копия, пока мы ждали
+            foreach (self::MIGRATIONS as $version => $file) {
+                if ($version <= $v) continue;
+                $sql = file_get_contents(dirname(__DIR__) . '/' . $file);
+                if ($sql === false) throw new \RuntimeException("Migration file missing: $file");
+                foreach (self::statements($sql) as $stmt) {
+                    try {
+                        $pdo->exec($stmt);
+                    } catch (\PDOException $e) {
+                        if (!in_array((int)($e->errorInfo[1] ?? 0), self::ALREADY_DONE, true)) {
+                            throw new \RuntimeException("Migration $version failed: " . $e->getMessage(), 0, $e);
+                        }
+                    }
+                }
+                // В MySQL изменения структуры не откатываются транзакцией — поэтому версию двигаем после каждого шага
+                $pdo->exec('DELETE FROM schema_version');
+                $pdo->exec('INSERT INTO schema_version (version) VALUES (' . (int)$version . ')');
+            }
+        } finally {
+            if ($locked) $pdo->query("SELECT RELEASE_LOCK('postmap_migrate')");
         }
-        $pdo->exec('DELETE FROM schema_version');
-        $pdo->exec('INSERT INTO schema_version (version) VALUES (' . self::SCHEMA_VERSION . ')');
+    }
+
+    private static function schemaVersion(): int
+    {
+        return (int)self::$pdo->query('SELECT COALESCE(MAX(version),0) FROM schema_version')->fetchColumn();
+    }
+
+    /** Делит SQL-файл на команды по «;» и убирает комментарии «-- ...». */
+    private static function statements(string $sql): array
+    {
+        $sql = preg_replace('/^\s*--.*$/m', '', $sql);
+        return array_values(array_filter(array_map('trim', explode(';', $sql))));
     }
 
     public static function all(string $sql, array $p = []): array

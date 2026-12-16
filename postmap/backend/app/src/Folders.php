@@ -60,9 +60,9 @@ final class Folders
         // Если переименовали стандартную папку — она больше не переводится автоматически
         $key = ($f['key_name'] && $name !== $f['name']) ? null : $f['key_name'];
         Db::exec(
-            'UPDATE folders SET name = ?, key_name = ?, description = ?, color = ?, icon = ? WHERE id = ?',
+            'UPDATE folders SET name = ?, key_name = ?, description = ?, color = ?, icon = ? WHERE id = ? AND user_id = ?',
             [$name, $key, mb_substr(trim((string)($b['description'] ?? $f['description'])), 0, 255),
-             self::color($b['color'] ?? $f['color']), self::icon($b['icon'] ?? $f['icon']), $id]
+             self::color($b['color'] ?? $f['color']), self::icon($b['icon'] ?? $f['icon']), $id, $uid]
         );
         return self::cast(Db::one(
             "SELECT f.*, (SELECT COUNT(*) FROM letters l WHERE l.folder_id = f.id AND l.status='filed') AS letter_count FROM folders f WHERE id = ?",
@@ -78,7 +78,7 @@ final class Folders
         $other = self::otherId($uid);
         Db::exec('UPDATE letters SET folder_id = ? WHERE folder_id = ? AND user_id = ?', [$other, $id, $uid]);
         Db::exec('UPDATE letters SET suggested_folder_id = NULL WHERE suggested_folder_id = ? AND user_id = ?', [$id, $uid]);
-        Db::exec('DELETE FROM folders WHERE id = ?', [$id]);
+        Db::exec('DELETE FROM folders WHERE id = ? AND user_id = ?', [$id, $uid]);
     }
 
     public static function otherId(int $uid): int

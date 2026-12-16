@@ -11,7 +11,9 @@ const state = { user: null, folders: [], byId: new Map() };
 
 // ---------- мелкие помощники ----------
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const go = (hash) => { location.hash = hash; };
+// Переход на другой экран. Если только что закрылся лист и браузер ещё «шагает назад» — дождаться.
+const localToday = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const go = (hash) => { afterHistory(() => { location.hash = hash; }); };
 const errText = (e) => t(`err.${e?.code || 'unknown'}`) === `err.${e?.code}` ? t('err.unknown') : t(`err.${e?.code || 'unknown'}`);
 
 export function toast(msg, isError = false) {
@@ -24,22 +26,103 @@ export function toast(msg, isError = false) {
 }
 export const toastError = (e) => toast(errText(e), true);
 
+// ---------- нижние листы ----------
+// Каждый открытый лист добавляет запись в историю браузера, поэтому кнопка «Назад» на Android
+// закрывает лист, а не уходит со страницы. Закрыть можно также тапом по фону или потянув ручку вниз.
+const sheets = [];          // открытые листы (последний — сверху)
+let sheetSeq = 0;
+let historyBusy = null;     // { done } — пока браузер выполняет наш history.back()
+
+function afterHistory(fn) {
+  if (!historyBusy) return fn();
+  historyBusy.queue.push(fn);
+}
+function historyDone() {
+  if (!historyBusy) return;
+  const { queue, timer } = historyBusy;
+  clearTimeout(timer);
+  historyBusy = null;
+  queue.forEach((fn) => fn());
+}
+/** Убирает «лишнюю» запись листа из истории (тихо, без перерисовки экрана). */
+function dropSheetEntry() {
+  if (historyBusy) return;
+  historyBusy = { queue: [], timer: setTimeout(historyDone, 400) };
+  history.back();
+}
+window.addEventListener('popstate', () => {
+  if (historyBusy) return historyDone();          // это был наш собственный шаг назад
+  const id = history.state?.pmSheet || 0;
+  // «Назад» нажали, пока открыт лист: закрываем все листы новее текущей записи
+  for (let i = sheets.length - 1; i >= 0; i--) if (sheets[i].id > id) sheets[i].close('history');
+});
+
 export function openSheet(html, onMount) {
+  const id = ++sheetSeq;
   const back = document.createElement('div');
   back.className = 'sheet-backdrop';
   const sheet = document.createElement('div');
   sheet.className = 'sheet';
   sheet.setAttribute('role', 'dialog');
-  sheet.innerHTML = `<div class="grab"></div>${html}`;
-  const close = () => { back.remove(); sheet.remove(); window.removeEventListener('hashchange', close); };
-  back.onclick = close;
-  window.addEventListener('hashchange', close);
+  sheet.setAttribute('aria-modal', 'true');
+  sheet.innerHTML = `<div class="grabzone" aria-hidden="true"><div class="grab"></div></div>${html}`;
+  const entry = { id, close: null, pushed: false };
+  let closed = false;
+  const close = (how) => {
+    if (closed) return;
+    closed = true;
+    back.remove(); sheet.remove();
+    window.removeEventListener('hashchange', onHash);
+    sheets.splice(sheets.indexOf(entry), 1);
+    // закрыли кнопкой/фоном/жестом — убрать свою запись из истории
+    if (how !== 'history' && how !== 'hash' && entry.pushed) afterHistory(() => { if (history.state?.pmSheet === id) dropSheetEntry(); });
+  };
+  const onHash = () => close('hash');
+  entry.close = close;
+  sheets.push(entry);
+  back.onclick = () => close();
+  window.addEventListener('hashchange', onHash);
   document.body.append(back, sheet);
-  onMount?.(sheet, close);
-  return close;
+  afterHistory(() => {
+    if (closed) return;
+    history.pushState({ ...(history.state || {}), pmSheet: id }, '');
+    entry.pushed = true;
+  });
+  bindSwipeDown(sheet, back, () => close());
+  const closeFn = () => close();
+  onMount?.(sheet, closeFn);
+  return closeFn;
+}
+
+/** Потянуть лист вниз за ручку — закрыть. */
+function bindSwipeDown(sheet, back, close) {
+  const zone = sheet.querySelector('.grabzone');
+  let y0 = null, dy = 0;
+  zone.addEventListener('pointerdown', (e) => {
+    y0 = e.clientY; dy = 0;
+    zone.setPointerCapture(e.pointerId);
+    sheet.classList.add('dragging'); sheet.classList.remove('settle');
+  });
+  zone.addEventListener('pointermove', (e) => {
+    if (y0 === null) return;
+    dy = Math.max(0, e.clientY - y0);
+    sheet.style.transform = `translateY(${dy}px)`;
+    back.style.opacity = String(Math.max(0.2, 1 - dy / 400));
+  });
+  const end = () => {
+    if (y0 === null) return;
+    y0 = null;
+    sheet.classList.remove('dragging');
+    if (dy > 90) { close(); return; }
+    sheet.classList.add('settle');
+    sheet.style.transform = ''; back.style.opacity = '';
+  };
+  zone.addEventListener('pointerup', end);
+  zone.addEventListener('pointercancel', () => { dy = 0; y0 = null; sheet.classList.remove('dragging'); sheet.style.transform = ''; back.style.opacity = ''; });
 }
 
 const folderOf = (id) => state.byId.get(id);
+const themeChoice = () => window.PostMapTheme?.get() || 'system';
 const cssC = (f) => `--c:${f?.color || '#9AA0A6'}`;
 
 async function loadFolders() {
@@ -58,7 +141,7 @@ function deadlineChip(d) {
   return `<span class="chip ${cls}">${icon('clock', 13)} ${esc(t('letter.until', { date: fmtDate(d.date, { day: 'numeric', month: 'short' }) }))}</span>`;
 }
 function nextDeadline(l) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localToday();
   const all = [...(l.deadlines || [])].filter((d) => d.date).sort((a, b) => a.date.localeCompare(b.date));
   return all.find((d) => d.date >= today) || all[all.length - 1];
 }
@@ -146,7 +229,7 @@ function topbar(title, { back = false, sub = '', right = '' } = {}) {
     <div style="flex:1;min-width:0"><h1>${esc(title)}</h1>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</div>${right}</header>`;
 }
 function bindBack(root) {
-  root.querySelector('[data-back]')?.addEventListener('click', () => (history.length > 1 ? history.back() : go('#/')));
+  root.querySelector('[data-back]')?.addEventListener('click', () => afterHistory(() => (history.length > 1 ? history.back() : go('#/'))));
 }
 const spinner = () => { $view.innerHTML = '<div class="spinner"></div>'; };
 
@@ -156,7 +239,7 @@ const views = {
       loadFolders(), api.get('/letters?status=needs_review'), api.get('/letters?status=error'),
       api.get('/letters?status=filed&limit=5'), api.get('/upcoming'),
     ]);
-    const today = new Date().toISOString().slice(0, 10);
+    const today = localToday();
     const next = upcoming.filter((u) => u.date >= today).slice(0, 3);
     const name = state.user?.name ? t('home.hello', { name: state.user.name }) : t('app.name');
     $view.innerHTML = `
@@ -198,6 +281,10 @@ const views = {
     const by = l.status !== 'filed' ? '' : l.classified_by === 'rule' ? t('letter.byRule')
       : l.classified_by === 'user' ? t('letter.byUser') : t('letter.byAi', { pct: Math.round((l.confidence || 0) * 100) });
     const title = l.subject || l.sender || '';
+    const keyDates = [
+      l.warranty_until && { date: l.warranty_until, label: 'letter.warrantyUntil', icon: 'shield' },
+      l.offer_valid_until && { date: l.offer_valid_until, label: 'letter.offerValidUntil', icon: 'quote' },
+    ].filter(Boolean);
     const details = `${l.sender}${l.subject ? ' — ' + l.subject : ''}\n${l.summary}`;
     const events = [
       ...(l.deadlines || []).map((d) => ({ title: `${d.label || t('kind.' + (d.kind || 'other'))}: ${l.sender}`, date: d.date, details, _d: d, type: 'deadline' })),
@@ -207,7 +294,7 @@ const views = {
     $view.innerHTML = `
       ${topbar(title, { back: true })}
       ${l.status === 'needs_review' ? askBlock(l) + '<div style="height:12px"></div>' : ''}
-      ${l.status === 'error' ? `<div class="ask" style="border-color:#EBCFC8"><div class="q" style="color:var(--danger)">${esc(t('letter.errorTitle'))}</div>
+      ${l.status === 'error' ? `<div class="ask err"><div class="q">${esc(t('letter.errorTitle'))}</div>
         <p class="muted small">${esc(errText({ code: l.error }))}</p><button class="btn" data-reanalyze>${icon('refresh', 18)} ${esc(t('common.retry'))}</button></div><div style="height:12px"></div>` : ''}
       <section class="hero" style="${cssC(f || sug)}">
         <button class="chip folderchip" data-move-letter style="${cssC(f || sug)}">${icon((f || sug)?.icon || 'folder', 14)} ${esc(f ? f.name : t('letter.noFolder'))} ▾</button>
@@ -215,12 +302,17 @@ const views = {
         <div class="meta">${l.letter_date ? `<span>${icon('calendar', 14)} ${esc(fmtDate(l.letter_date))}</span>` : ''}
           ${l.doc_type ? `<span>${icon('quote', 14)} ${esc(t('doc.' + l.doc_type))}</span>` : ''}</div>
         ${l.summary ? `<div class="summary">${esc(l.summary)}</div>` : ''}
-        ${by || l.ai_reason ? `<div class="why">${icon(l.classified_by === 'rule' ? 'rule' : 'sparkle', 16)}<div>${esc(by)}${l.ai_reason && l.classified_by === 'ai' ? `<br>${esc(l.ai_reason)}` : ''}</div></div>` : ''}
+        ${by || (l.ai_reason && l.classified_by === 'ai') ? `<div class="why">${icon(l.classified_by === 'rule' ? 'rule' : 'sparkle', 16)}<div>${esc(by)}${l.ai_reason && l.classified_by === 'ai' ? `<br>${esc(l.ai_reason)}` : ''}</div></div>` : ''}
       </section>
 
       ${l.amounts?.length ? `<h2 class="section">${esc(t('letter.amounts'))}</h2><div class="panel">${l.amounts.map((a) => `
         <div class="item"><div class="ic-wrap">${icon('euro', 18)}</div><div class="main"><div class="label">${esc(a.label)}</div>
         <div class="value big">${esc(fmtMoney(a.amount, a.currency))}</div></div></div>`).join('')}</div>` : ''}
+
+      ${keyDates.length ? `<h2 class="section">${esc(t('letter.keyDates'))}</h2><div class="panel">${keyDates.map((k) => `
+        <div class="item"><div class="ic-wrap">${icon(k.icon, 18)}</div><div class="main"><div class="label">${esc(t(k.label))}</div>
+        <div class="value">${esc(fmtDate(k.date, { day: 'numeric', month: 'long', year: 'numeric' }))}${daysUntil(k.date) < 0
+          ? ` <span class="info-expired">· ${esc(t('letter.expired'))}</span>` : ''}</div></div></div>`).join('')}</div>` : ''}
 
       ${events.length ? `<h2 class="section">${esc(t('letter.deadlines'))}</h2><div class="panel">${events.map((e, i) => `
         <div class="item"><div class="ic-wrap">${icon(e.type === 'appointment' ? 'calendar' : 'clock', 18)}</div>
@@ -242,15 +334,27 @@ const views = {
       <div class="actions">
         <button class="btn ghost" data-reanalyze>${icon('refresh', 18)} ${esc(t('letter.reanalyze'))}</button>
         <button class="btn danger" data-delete>${icon('trash', 18)} ${esc(t('letter.delete'))}</button>
+      </div>
+      <div class="actionbar-space"></div>
+      <div class="actionbar">
+        <button class="btn" data-bar-move>${icon('folder', 18)} ${esc(t('letter.move'))}</button>
+        ${events.length ? `<button class="btn light" data-bar-cal>${icon('calendar', 18)} ${esc(t('cal.add'))}</button>`
+          : l.files[0] ? `<button class="btn light" data-bar-file>${icon(l.files[0].mime === 'application/pdf' ? 'pdf' : 'quote', 18)} ${esc(t('letter.original'))}</button>` : ''}
       </div>`;
 
     bindBack($view);
     bindAsk($view, () => render());
-    $view.querySelector('[data-move-letter]').onclick = async () => {
+    const move = async () => {
       const fid = await pickFolder(l.folder_id);
       if (fid && (fid !== l.folder_id || l.status !== 'filed')) { await moveLetter(l.id, fid); render(); }
     };
+    $view.querySelector('[data-move-letter]').onclick = move;
+    $view.querySelector('[data-bar-move]').onclick = move;
     $view.querySelectorAll('[data-cal]').forEach((b) => b.onclick = () => calendarMenu(events[Number(b.dataset.cal)]));
+    const barCal = $view.querySelector('[data-bar-cal]');
+    if (barCal) barCal.onclick = () => (events.length === 1 ? calendarMenu(events[0]) : pickEvent(events));
+    const barFile = $view.querySelector('[data-bar-file]');
+    if (barFile) barFile.onclick = () => $view.querySelector('[data-file]')?.click();
     $view.querySelectorAll('[data-copy]').forEach((b) => b.onclick = async () => {
       try { await navigator.clipboard.writeText(b.dataset.copy); toast(t('letter.copied')); } catch {}
     });
@@ -261,7 +365,7 @@ const views = {
     });
     $view.querySelector('[data-delete]').onclick = async () => {
       if (!confirm(t('letter.deleteConfirm'))) return;
-      try { await api.del(`/letters/${l.id}`); history.length > 1 ? history.back() : go('#/'); } catch (e) { toastError(e); }
+      try { await api.del(`/letters/${l.id}`); afterHistory(() => (history.length > 1 ? history.back() : go('#/'))); } catch (e) { toastError(e); }
     };
     // превью страниц и открытие оригинала (через вход, не по прямой ссылке)
     $view.querySelectorAll('[data-file]').forEach(async (b) => {
@@ -300,7 +404,7 @@ const views = {
   async upcoming() {
     await loadFolders();
     const items = await api.get('/upcoming');
-    const today = new Date().toISOString().slice(0, 10);
+    const today = localToday();
     const groups = new Map();
     for (const it of items) {
       const key = it.date < today ? 'overdue' : it.date;
@@ -323,6 +427,9 @@ const views = {
         <div class="field"><label>${icon('globe', 16)} ${esc(t('settings.language'))}</label>
           <select id="lang">${Object.entries(LANGS).map(([k, v]) => `<option value="${k}" ${k === lang ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
         <div class="field"><label>${esc(t('settings.name'))}</label><input id="uname" value="${esc(state.user?.name)}"></div>
+        <div class="field"><label id="theme-l">${esc(t('settings.theme'))}</label>
+          <div class="seg" role="radiogroup" aria-labelledby="theme-l">${['system', 'light', 'dark'].map((k) => `<button type="button" role="radio"
+            data-theme-set="${k}" aria-checked="${themeChoice() === k}" class="${themeChoice() === k ? 'on' : ''}">${esc(t('settings.theme_' + k))}</button>`).join('')}</div></div>
       </div></div>
 
       <h2 class="section">${esc(t('settings.folders'))}</h2>
@@ -335,7 +442,7 @@ const views = {
       <p class="muted small" style="margin:-4px 4px 10px">${esc(t('settings.rulesHint'))}</p>
       <div class="panel">${rules.length ? rules.map((r) => { const f = folderOf(r.folder_id); return `<div class="item">
         <div class="ic-wrap">${icon('rule', 18)}</div><div class="main"><div class="value">${esc(r.sender)}</div>
-        <div class="label">→ <b style="color:${f?.color}">${esc(f?.name || '?')}</b> · ${esc(t('settings.ruleTimes', { n: r.hits }))}</div></div>
+        <div class="label">→ <b class="fcolor" style="${cssC(f)}">${esc(f?.name || '?')}</b> · ${esc(t('settings.ruleTimes', { n: r.hits }))}</div></div>
         <button class="iconbtn" style="box-shadow:none;background:var(--paper-2);color:var(--danger)" data-rule="${r.id}" aria-label="${esc(t('common.delete'))}">${icon('trash', 18)}</button></div>`; }).join('')
         : `<p class="muted small">${esc(t('settings.noRules'))}</p>`}</div>
 
@@ -355,6 +462,12 @@ const views = {
     $view.querySelector('#lang').onchange = async (e) => {
       try { state.user = await api.patch('/me', { lang: e.target.value }); await loadLang(e.target.value); renderChrome(); render(); } catch (err) { toastError(err); }
     };
+    $view.querySelectorAll('[data-theme-set]').forEach((b) => b.onclick = () => {
+      window.PostMapTheme?.set(b.dataset.themeSet);
+      $view.querySelectorAll('[data-theme-set]').forEach((x) => {
+        const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-checked', String(on));
+      });
+    });
     $view.querySelector('#uname').onchange = async (e) => {
       try { state.user = await api.patch('/me', { name: e.target.value }); toast(t('settings.saved')); } catch (err) { toastError(err); }
     };
@@ -432,6 +545,13 @@ function bindCalendar(root, items) {
       location: u.location, details: `${u.sender} — ${u.subject}` });
   });
 }
+/** Несколько сроков/встреч — сначала выбрать, какой добавить в календарь. */
+function pickEvent(events) {
+  openSheet(`<h3>${esc(t('cal.choose'))}</h3><div class="menu">${events.map((e, i) => `<button data-ev="${i}">
+      <span class="fi">${icon(e.type === 'appointment' ? 'calendar' : 'clock', 18)}</span>
+      <span>${esc(e._d.label || t('kind.' + (e._d.kind || 'other')))}<br><span class="muted small">${esc(fmtDate(e.date, { weekday: 'short', day: 'numeric', month: 'long' }))}${e.time ? ' · ' + esc(e.time) : ''}</span></span></button>`).join('')}</div>`,
+  (sheet, close) => sheet.querySelectorAll('[data-ev]').forEach((b) => b.onclick = () => { close(); calendarMenu(events[Number(b.dataset.ev)]); }));
+}
 function calendarMenu(ev) {
   openSheet(`<h3>${esc(t('cal.add'))}</h3><p class="muted small" style="margin-top:-6px">${esc(ev.title)} · ${esc(fmtDate(ev.date))}${ev.time ? ' ' + esc(ev.time) : ''}</p>
     <div class="menu"><a href="${esc(googleCalendarUrl(ev))}" target="_blank" rel="noopener" style="text-decoration:none;color:inherit">
@@ -453,7 +573,7 @@ function editFolder(f = null) {
         <div class="field"><label>${esc(t('folder.color'))}</label><div class="swatches">${FOLDER_COLORS.map((c) => `<button type="button" class="swatch" data-c="${c}" style="--c:${c}"></button>`).join('')}</div></div>
         <div class="field"><label>${esc(t('folder.icon'))}</label><div class="icons">${FOLDER_ICONS.map((i) => `<button type="button" data-i="${i}">${icon(i, 22)}</button>`).join('')}</div></div>
         <div class="error-msg" id="ferr"></div>
-        <button class="btn block">${esc(t('folder.save'))}</button>
+        <div class="sheet-foot"><button class="btn block">${esc(t('folder.save'))}</button></div>
         ${f && f.key !== 'other' ? `<button type="button" class="btn danger block" data-del>${icon('trash', 18)} ${esc(t('folder.delete'))}</button>` : ''}
       </form>`, (sheet, closeFn) => {
       const paint = () => {
@@ -505,7 +625,7 @@ function renderChrome() {
   nav.innerHTML = `
     <a href="#/" data-tab="home">${icon('home')}<span>${esc(t('nav.home'))}</span></a>
     <a href="#/search" data-tab="search">${icon('search')}<span>${esc(t('nav.search'))}</span></a>
-    <button class="scanbtn" id="scan" aria-label="${esc(t('nav.scan'))}">${icon('camera', 32)}</button>
+    <button class="scan" id="scan"><span class="scanbtn">${icon('camera', 32)}</span><span class="scanlabel">${esc(t('nav.scan'))}</span></button>
     <a href="#/upcoming" data-tab="upcoming">${icon('calendar')}<span>${esc(t('nav.upcoming'))}</span></a>
     <a href="#/settings" data-tab="settings">${icon('settings')}<span>${esc(t('nav.settings'))}</span></a>`;
   nav.querySelector('#scan').onclick = () => openScanner();

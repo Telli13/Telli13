@@ -104,7 +104,7 @@ final class Auth
 
     public static function publicUser(int $uid): array
     {
-        $u = Db::one('SELECT id, name, email, lang FROM users WHERE id = ?', [$uid]);
+        $u = Db::one('SELECT id, name, email, lang, plan FROM users WHERE id = ?', [$uid]);
         $u['id'] = (int)$u['id'];
         return $u;
     }

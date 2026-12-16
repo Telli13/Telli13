@@ -100,6 +100,11 @@ Extract the facts and return JSON that matches the schema:
 - amounts: money amounts that matter (total to pay, refund, monthly fee). amount is a number with a dot as decimal separator.
 - deadlines: dates by which something must be paid, answered or done. kind: payment | response | other. label in {$langName}.
 - appointments: meetings/visits with date and, if given, time (HH:MM), end_time and location. label in {$langName}.
+- warranty_until: the date the warranty/guarantee (garantie) ends, YYYY-MM-DD, or null. If only a warranty period is given
+  (e.g. "2 jaar garantie") and a purchase/invoice/delivery date is known, compute the end date (purchase date + period).
+  Null if the letter mentions no warranty.
+- offer_valid_until: for quotes/offers (offerte, aanbieding, prijsopgave): the date until which the offer is valid
+  ("geldig tot", "deze offerte is 30 dagen geldig" → letter date + 30 days), YYYY-MM-DD, or null.
 - references: important numbers: invoice number (factuurnummer), customer number (klantnummer), contract number,
   BSN-free tax references (aanslagnummer), IBAN to pay to, payment reference (betalingskenmerk). label in {$langName}.
 - full_text: the main text of the letter, transcribed in its original language (max ~3000 characters, skip footers).
@@ -139,6 +144,8 @@ TXT;
                 'appointments' => ['type' => 'ARRAY', 'items' => ['type' => 'OBJECT', 'properties' => [
                     'date' => $str, 'time' => $nstr, 'end_time' => $nstr, 'location' => $nstr, 'label' => $str,
                 ], 'required' => ['date', 'label']]],
+                'warranty_until' => $nstr,
+                'offer_valid_until' => $nstr,
                 'references' => ['type' => 'ARRAY', 'items' => ['type' => 'OBJECT', 'properties' => [
                     'label' => $str, 'value' => $str,
                 ], 'required' => ['label', 'value']]],
@@ -156,22 +163,26 @@ TXT;
     /** Тестовый режим без ключа: выдуманный, но правдоподобный разбор. */
     private static function demo(array $folders): array
     {
+        // [отправитель, тип, тема, содержание, сумма, уверенность, гарантия до, оферта до]
         $samples = [
-            ['Ziggo', 'subscription', 'Счёт за интернет', 'Ежемесячный счёт Ziggo за интернет и ТВ. Сумма спишется автоматически.', 54.95, 0.55],
-            ['Belastingdienst', 'tax', 'Предварительный налог', 'Налоговая прислала предварительный расчёт. Нужно оплатить до указанной даты.', 312.00, 0.92],
-            ['Coolblue', 'order', 'Заказ: пылесос', 'Подтверждение покупки пылесоса с гарантией 2 года.', 249.00, 0.88],
+            ['Ziggo', 'subscription', 'Счёт за интернет', 'Ежемесячный счёт Ziggo за интернет и ТВ. Сумма спишется автоматически.', 54.95, 0.55, null, null],
+            ['Belastingdienst', 'tax', 'Предварительный налог', 'Налоговая прислала предварительный расчёт. Нужно оплатить до указанной даты.', 312.00, 0.92, null, null],
+            ['Coolblue', 'order', 'Заказ: пылесос', 'Подтверждение покупки пылесоса с гарантией 2 года.', 249.00, 0.88, '+2 years', null],
+            ['Schilderwerken De Vries', 'quote', 'Оферта: покраска фасада', 'Предложение на покраску фасада. Оферта действует 30 дней.', 1850.00, 0.81, null, '+30 days'],
         ];
-        $s = $samples[random_int(0, 2)];
+        $s = $samples[random_int(0, count($samples) - 1)];
         $byKey = [];
         foreach ($folders as $f) $byKey[$f['key'] ?? ''] = $f['ref'];
-        $folder = ['subscription' => $byKey['other'] ?? null, 'tax' => $byKey['taxes'] ?? null, 'order' => $byKey['purchases'] ?? null][$s[1]]
-            ?? $folders[0]['ref'];
+        $folder = ['subscription' => $byKey['other'] ?? null, 'tax' => $byKey['taxes'] ?? null, 'order' => $byKey['purchases'] ?? null,
+            'quote' => $byKey['quotes'] ?? null][$s[1]] ?? $folders[0]['ref'];
         $alts = array_values(array_diff(array_column($folders, 'ref'), [$folder]));
         return [
             'sender' => $s[0], 'letter_date' => date('Y-m-d'), 'doc_type' => $s[1], 'subject' => $s[2], 'summary' => $s[3],
             'amounts' => [['label' => 'К оплате', 'amount' => $s[4], 'currency' => 'EUR']],
             'deadlines' => [['date' => date('Y-m-d', strtotime('+14 days')), 'label' => 'Оплатить', 'kind' => 'payment']],
             'appointments' => [],
+            'warranty_until' => $s[6] ? date('Y-m-d', strtotime($s[6])) : null,
+            'offer_valid_until' => $s[7] ? date('Y-m-d', strtotime($s[7])) : null,
             'references' => [['label' => 'Номер счёта', 'value' => 'F' . random_int(100000, 999999)]],
             'full_text' => '(демо-режим: текст письма не читался)',
             'folder' => $folder, 'confidence' => $s[5], 'alternatives' => array_slice($alts, 0, 2),

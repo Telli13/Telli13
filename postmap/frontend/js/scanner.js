@@ -37,7 +37,7 @@ export function openScanner(initial = []) {
     <input type="file" accept="image/*,application/pdf" multiple data-fileinput hidden>
     <div class="thumbs" data-thumbs></div>
     <p class="muted small" data-hint>${esc(t('scan.hint'))}</p>
-    <button class="btn block" data-send disabled></button>`,
+    <div class="sheet-foot"><button class="btn block" data-send disabled></button></div>`,
   (sheet, close) => {
     const cam = sheet.querySelector('[data-caminput]');
     const pick = sheet.querySelector('[data-fileinput]');

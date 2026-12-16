@@ -42,7 +42,7 @@ final class Letters
         try {
             $ai = Gemini::analyze($files, $refFolders, $examples, $user['lang'] ?? 'ru');
         } catch (ApiError $e) {
-            Db::exec("UPDATE letters SET status = 'error', error = ? WHERE id = ?", [$e->errorCode, $lid]);
+            Db::exec("UPDATE letters SET status = 'error', error = ? WHERE id = ? AND user_id = ?", [$e->errorCode, $lid, $uid]);
             error_log('[PostMap] AI error: ' . $e->getMessage());
             return self::get($uid, $lid);
         }
@@ -70,20 +70,22 @@ final class Letters
         }
         // 2) Уверен — кладём, не уверен — спрашиваем
         $sure = $confidence >= Env::float('AI_CONFIDENCE_THRESHOLD', 0.75);
-        $date = (string)($ai['letter_date'] ?? '');
+        $date = self::date($ai['letter_date'] ?? null);
 
         Db::exec(
             'UPDATE letters SET status = ?, folder_id = ?, suggested_folder_id = ?, confidence = ?, alternatives = ?,
                 classified_by = ?, sender = ?, sender_norm = ?, letter_date = ?, doc_type = ?, subject = ?, summary = ?,
-                amounts = ?, deadlines = ?, appointments = ?, refs = ?, full_text = ?, ai_reason = ?, error = NULL
+                amounts = ?, deadlines = ?, appointments = ?, warranty_until = ?, offer_valid_until = ?, refs = ?, full_text = ?,
+                ai_reason = ?, error = NULL
              WHERE id = ? AND user_id = ?',
             [
                 $sure ? 'filed' : 'needs_review', $sure ? $suggested : null, $suggested, $confidence,
                 json_encode(array_slice($alts, 0, 3)), $by, $sender, Rules::normalize($sender),
-                preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) ? $date : null,
+                $date,
                 in_array($ai['doc_type'] ?? '', Gemini::DOC_TYPES, true) ? $ai['doc_type'] : 'other',
                 mb_substr((string)($ai['subject'] ?? ''), 0, 255), (string)($ai['summary'] ?? ''),
                 self::j($ai['amounts'] ?? []), self::j($ai['deadlines'] ?? []), self::j($ai['appointments'] ?? []),
+                self::date($ai['warranty_until'] ?? null), self::date($ai['offer_valid_until'] ?? null),
                 self::j($ai['references'] ?? []), mb_substr((string)($ai['full_text'] ?? ''), 0, 20000),
                 mb_substr((string)($ai['reason'] ?? ''), 0, 500), $lid, $uid,
             ]
@@ -132,7 +134,7 @@ final class Letters
             $folder = Folders::get($uid, (int)$b['folder_id']);
             $fid = (int)$folder['id'];
             $changed = (int)$r['folder_id'] !== $fid || $r['status'] !== 'filed';
-            Db::exec("UPDATE letters SET folder_id = ?, status = 'filed', classified_by = 'user' WHERE id = ?", [$fid, $lid]);
+            Db::exec("UPDATE letters SET folder_id = ?, status = 'filed', classified_by = 'user' WHERE id = ? AND user_id = ?", [$fid, $lid, $uid]);
             if ($changed && ($b['learn'] ?? true) && $r['sender'] !== '') {
                 Rules::learn($uid, $r['sender'], $fid);
             }
@@ -140,13 +142,13 @@ final class Letters
         foreach (['sender' => 255, 'subject' => 255, 'summary' => 5000] as $field => $max) {
             if (array_key_exists($field, $b)) {
                 $v = mb_substr(trim((string)$b[$field]), 0, $max);
-                Db::exec("UPDATE letters SET $field = ? WHERE id = ?", [$v, $lid]);
-                if ($field === 'sender') Db::exec('UPDATE letters SET sender_norm = ? WHERE id = ?', [Rules::normalize($v), $lid]);
+                Db::exec("UPDATE letters SET $field = ? WHERE id = ? AND user_id = ?", [$v, $lid, $uid]);
+                if ($field === 'sender') Db::exec('UPDATE letters SET sender_norm = ? WHERE id = ? AND user_id = ?', [Rules::normalize($v), $lid, $uid]);
             }
         }
         if (array_key_exists('letter_date', $b)) {
             $d = (string)$b['letter_date'];
-            Db::exec('UPDATE letters SET letter_date = ? WHERE id = ?', [preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) ? $d : null, $lid]);
+            Db::exec('UPDATE letters SET letter_date = ? WHERE id = ? AND user_id = ?', [self::date($d), $lid, $uid]);
         }
         return self::get($uid, $lid);
     }
@@ -191,6 +193,14 @@ final class Letters
         return $r;
     }
 
+    /** Дата 'YYYY-MM-DD' (настоящая, не 2025-02-31) или null. */
+    private static function date(mixed $v): ?string
+    {
+        $s = trim((string)$v);
+        if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $s, $m)) return null;
+        return checkdate((int)$m[2], (int)$m[3], (int)$m[1]) ? $s : null;
+    }
+
     private static function j(mixed $v): string
     {
         return json_encode(is_array($v) ? array_values($v) : [], JSON_UNESCAPED_UNICODE);
@@ -210,6 +220,8 @@ final class Letters
             'amounts' => json_decode($r['amounts'] ?? '[]', true) ?: [],
             'deadlines' => json_decode($r['deadlines'] ?? '[]', true) ?: [],
             'appointments' => json_decode($r['appointments'] ?? '[]', true) ?: [],
+            'warranty_until' => $r['warranty_until'] ?? null,
+            'offer_valid_until' => $r['offer_valid_until'] ?? null,
             'suggested_folder_id' => $r['suggested_folder_id'] !== null ? (int)$r['suggested_folder_id'] : null,
             'alternatives' => array_map('intval', json_decode($r['alternatives'] ?? '[]', true) ?: []),
             'confidence' => $r['confidence'] !== null ? (float)$r['confidence'] : null,
