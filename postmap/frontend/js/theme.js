@@ -2,7 +2,7 @@
 // Обычный (не модульный) скрипт в <head>: ставит data-theme на <html> ДО отрисовки — без «вспышки» светлой темы.
 (function () {
   var KEY = 'pm_theme';
-  var BG = { light: '#F6F1E7', dark: '#16181D' }; // цвет строки состояния = цвет фона
+  var BG = { light: '#E4E9E6', dark: '#2A2E2D' }; // цвет строки состояния = цвет фона
   var mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 
   function choice() {

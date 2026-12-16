@@ -135,9 +135,18 @@ function daysUntil(iso) {
   const now = new Date(); now.setHours(0, 0, 0, 0);
   return Math.round((d - now) / 86400000);
 }
+const urgency = (iso) => { const n = daysUntil(iso); return n < 0 ? 'past' : n <= 3 ? 'urgent' : n <= 7 ? 'soon' : ''; };
+/** Число в подписи («3 brieven») — крупными цифрами. */
+const bigNum = (text, n) => esc(text).replace(String(n), `<span class="num">${n}</span>`);
+/** Тёмная плитка на главной: ближайший срок крупными цифрами. */
+function nearestBlock(u) {
+  if (!u) return '';
+  return `<div class="nearest"><div class="nlabel">${esc(u.label || t('kind.' + (u.kind || 'other')))}</div>
+    <div class="nbig ${urgency(u.date)}">${esc(fmtDate(u.date, { day: '2-digit', month: '2-digit' }))}${u.time ? ` <span style="font-size:.5em">${esc(u.time)}</span>` : ''}</div>
+    <div class="nwhat">${esc(u.sender)}</div></div>`;
+}
 function deadlineChip(d) {
-  const n = daysUntil(d.date);
-  const cls = n < 0 ? 'past' : n <= 3 ? 'urgent' : n <= 7 ? 'soon' : '';
+  const cls = urgency(d.date);
   return `<span class="chip ${cls}">${icon('clock', 13)} ${esc(t('letter.until', { date: fmtDate(d.date, { day: 'numeric', month: 'short' }) }))}</span>`;
 }
 function nextDeadline(l) {
@@ -224,8 +233,8 @@ async function moveLetter(id, folderId) {
 }
 
 // ---------- экраны ----------
-function topbar(title, { back = false, sub = '', right = '' } = {}) {
-  return `<header class="topbar">
+function topbar(title, { back = false, sub = '', right = '', cls = '', lead = '' } = {}) {
+  return `<header class="topbar${cls ? ' ' + cls : ''}">${lead}
     ${back ? `<button class="iconbtn" data-back aria-label="${esc(t('common.back'))}">${icon('back')}</button>` : ''}
     <div style="flex:1;min-width:0"><h1>${esc(title)}</h1>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</div>${right}</header>`;
 }
@@ -245,17 +254,18 @@ const views = {
     const next = upcoming.filter((u) => u.date >= today).slice(0, 3);
     const name = state.user?.name ? t('home.hello', { name: state.user.name }) : t('app.name');
     $view.innerHTML = `
-      ${topbar(name, { sub: fmtDate(today, { weekday: 'long', day: 'numeric', month: 'long' }),
+      ${topbar(name, { cls: 'daytile', lead: `<div class="daybig">${esc(fmtDate(today, { day: '2-digit', month: '2-digit' }))}</div>`,
+        sub: fmtDate(today, { weekday: 'long', day: 'numeric', month: 'long' }),
         right: DEMO ? `<span class="demobadge" title="${esc(t('demo.hint'))}">DEMO</span>` : '' })}
       <a class="searchbox" href="#/search">${icon('search', 20)}<span>${esc(t('home.search'))}</span></a>
       ${review.length ? `<h2 class="section">${esc(t('home.review'))} · ${review.length}</h2>${review.map((l) => askBlock(l, { compact: true })).join('')}` : ''}
       ${errors.length ? `<h2 class="section">${esc(t('home.errors'))}</h2><div class="list">${errors.map(letterCard).join('')}</div>` : ''}
       ${next.length ? `<h2 class="section">${esc(t('home.upcoming'))} <a href="#/upcoming">${esc(t('home.allUpcoming'))}</a></h2>
-        <div class="panel">${next.map((u, i) => upcomingItem(u, i)).join('')}</div>` : ''}
+        <div class="panel tile-dark">${nearestBlock(next[0])}${next.map((u, i) => upcomingItem(u, i)).join('')}</div>` : ''}
       <h2 class="section">${esc(t('home.folders'))}</h2>
       <div class="folders">${state.folders.map((f) => `<a class="folder" href="#/folder/${f.id}" style="${cssC(f)};text-decoration:none;color:inherit">
           <div class="fi">${icon(f.icon, 22)}</div><div><div class="fn">${esc(f.name)}</div>
-          <div class="fc">${esc(t('folder.count', { n: f.letter_count }))}</div></div></a>`).join('')}
+          <div class="fc">${bigNum(t('folder.count', { n: f.letter_count }), f.letter_count)}</div></div></a>`).join('')}
         <button class="folder add" data-newfolder>${icon('plus', 24)}<span>${esc(t('folder.new'))}</span></button></div>
       <h2 class="section">${esc(t('home.recent'))}</h2>
       ${recent.length ? `<div class="list">${recent.map(letterCard).join('')}</div>` : `<div class="empty">${esc(t('home.empty'))}</div>`}`;
@@ -323,13 +333,13 @@ const views = {
       ${events.length ? `<h2 class="section">${esc(t('letter.deadlines'))}</h2><div class="panel">${events.map((e, i) => `
         <div class="item"><div class="ic-wrap">${icon(e.type === 'appointment' ? 'calendar' : 'clock', 18)}</div>
         <div class="main"><div class="label">${esc(e._d.label || t('kind.' + (e._d.kind || 'other')))}</div>
-        <div class="value">${esc(fmtDate(e.date, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' }))}${e.time ? ' · ' + esc(e.time) : ''}</div>
+        <div class="value due ${urgency(e.date)}">${esc(fmtDate(e.date, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' }))}${e.time ? ' · ' + esc(e.time) : ''}</div>
         ${e.location ? `<div class="label">${esc(e.location)}</div>` : ''}</div>
         <button class="btn small light" data-cal="${i}">${icon('calendar', 16)} ${esc(t('cal.add'))}</button></div>`).join('')}</div>` : ''}
 
       ${l.references?.length ? `<h2 class="section">${esc(t('letter.references'))}</h2><div class="panel">${l.references.map((r) => `
         <div class="item"><div class="main"><div class="label">${esc(r.label)}</div><div class="value">${esc(r.value)}</div></div>
-        <button class="iconbtn" style="box-shadow:none;background:var(--paper-2)" data-copy="${esc(r.value)}" aria-label="copy">${icon('copy', 18)}</button></div>`).join('')}</div>` : ''}
+        <button class="iconbtn" data-copy="${esc(r.value)}" aria-label="copy">${icon('copy', 18)}</button></div>`).join('')}</div>` : ''}
 
       <h2 class="section">${esc(t('letter.pages'))}</h2>
       <div class="panel"><div class="pages">${l.files.map((fl) => `<button class="page" data-file="${fl.id}" data-mime="${esc(fl.mime)}">
@@ -445,7 +455,7 @@ const views = {
 
       <h2 class="section">${esc(t('settings.folders'))}</h2>
       <div class="panel">${state.folders.map((f) => `<div class="item" data-folder="${f.id}" style="cursor:pointer">
-        <div class="ic-wrap" style="background:${f.color};color:#fff">${icon(f.icon, 18)}</div>
+        <div class="ic-wrap colored" style="${cssC(f)}">${icon(f.icon, 18)}</div>
         <div class="main"><div class="value">${esc(f.name)}</div><div class="label">${esc(t('folder.count', { n: f.letter_count }))}</div></div>${icon('edit', 18, 'muted')}</div>`).join('')}
         <div class="item" data-folder="new" style="cursor:pointer"><div class="ic-wrap">${icon('plus', 18)}</div><div class="main"><div class="value">${esc(t('folder.new'))}</div></div></div></div>
 
@@ -454,7 +464,7 @@ const views = {
       <div class="panel">${rules.length ? rules.map((r) => { const f = folderOf(r.folder_id); return `<div class="item">
         <div class="ic-wrap">${icon('rule', 18)}</div><div class="main"><div class="value">${esc(r.sender)}</div>
         <div class="label"><span class="flip">→</span> <b class="fcolor" style="${cssC(f)}">${esc(f?.name || '?')}</b> · ${esc(t('settings.ruleTimes', { n: r.hits }))}</div></div>
-        <button class="iconbtn" style="box-shadow:none;background:var(--paper-2);color:var(--danger)" data-rule="${r.id}" aria-label="${esc(t('common.delete'))}">${icon('trash', 18)}</button></div>`; }).join('')
+        <button class="iconbtn" style="color:var(--danger)" data-rule="${r.id}" aria-label="${esc(t('common.delete'))}">${icon('trash', 18)}</button></div>`; }).join('')
         : `<p class="muted small">${esc(t('settings.noRules'))}</p>`}</div>
 
       <h2 class="section">${esc(t('settings.password'))}</h2>
@@ -551,11 +561,11 @@ function upcomingItem(u, idx) {
   const n = daysUntil(u.date);
   const color = n < 0 ? 'var(--danger)' : n <= 3 ? 'var(--danger)' : n <= 7 ? 'var(--warn)' : 'var(--navy)';
   return `<div class="item">
-    <div class="ic-wrap" style="background:${f?.color || 'var(--paper-2)'};color:${f ? '#fff' : 'var(--navy)'}">${icon(u.type === 'appointment' ? 'calendar' : 'clock', 18)}</div>
+    <div class="ic-wrap${f ? ' colored' : ''}" style="${f ? cssC(f) : ''}">${icon(u.type === 'appointment' ? 'calendar' : 'clock', 18)}</div>
     <a class="main" href="#/letter/${u.letter_id}" style="text-decoration:none;color:inherit">
       <div class="value">${esc(u.sender)} · ${esc(u.label || t('kind.' + (u.kind || 'other')))}</div>
       <div class="label" style="color:${color};font-weight:600">${esc(fmtDate(u.date, { weekday: 'short', day: 'numeric', month: 'short' }))}${u.time ? ' · ' + esc(u.time) : ''}</div></a>
-    <button class="iconbtn" style="box-shadow:none;background:var(--paper-2)" data-upcal="${idx}" aria-label="${esc(t('cal.add'))}">${icon('calendar', 18)}</button></div>`;
+    <button class="iconbtn" data-upcal="${idx}" aria-label="${esc(t('cal.add'))}">${icon('calendar', 18)}</button></div>`;
 }
 function bindCalendar(root, items) {
   root.querySelectorAll('[data-upcal]').forEach((b) => b.onclick = () => {
