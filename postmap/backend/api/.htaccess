@@ -2,6 +2,10 @@
 Options -Indexes
 <IfModule mod_rewrite.c>
   RewriteEngine On
+  # Всегда https (правила из родительской папки здесь не действуют: у этой папки свой RewriteEngine)
+  RewriteCond %{HTTPS} !=on
+  RewriteCond %{HTTP:X-Forwarded-Proto} !https
+  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
   RewriteCond %{REQUEST_FILENAME} !-f
   RewriteRule ^ index.php [QSA,L]
 </IfModule>

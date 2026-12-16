@@ -14,7 +14,9 @@ final class App
             $path = self::path();
             // Без базы и без входа: проверка «жив ли сервер» и одноразовый установщик
             if ($path === '/health') {
-                Http::json(['ok' => true, 'php' => PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION, 'installed' => Installer::installed()]);
+                // версию PHP показываем только до установки (для проверки хостинга), потом — лишнего не говорим
+                Http::json(Installer::installed() ? ['ok' => true, 'installed' => true]
+                    : ['ok' => true, 'php' => PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION, 'installed' => false]);
             }
             if ($path === '/install') Installer::handle();
             if (Installer::pending()) throw new ApiError(503, 'not_installed');

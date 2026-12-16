@@ -17,7 +17,8 @@ namespace PostMap;
  */
 final class Installer
 {
-    private const MAX_FAILS_PER_HOUR = 10;
+    private const MAX_FAILS_PER_IP = 10;     // неверных кодов в час с одного адреса (IPv6 — сеть /64)
+    private const MAX_FAILS_TOTAL = 50;      // и со всех адресов вместе
     private const SESSION_TTL = 7200; // 2 часа на шаг «пароль для входа»
     private const LANG_LABELS = ['nl' => 'Nederlands', 'en' => 'English', 'pl' => 'Polski', 'ru' => 'Русский', 'uk' => 'Українська', 'tr' => 'Türkçe'];
 
@@ -28,6 +29,7 @@ final class Installer
     private static function lockFile(): string { return POSTMAP_ROOT . '/install.lock'; }
     private static function envFile(): string { return POSTMAP_ROOT . '/.env'; }
     private static function attemptsFile(): string { return POSTMAP_ROOT . '/install-attempts.json'; }
+    private static function mutexFile(): string { return POSTMAP_ROOT . '/install.mutex'; }
 
     /** Установка закончена: .env есть, install.lock уже нет. */
     public static function installed(): bool
@@ -69,14 +71,19 @@ final class Installer
 
     public static function handle(): never
     {
-        $lock = is_file(self::lockFile()) ? self::readLock() : null;
-        if (!$lock) {
+        if (!is_file(self::lockFile())) {
             Http::json(['error' => 'not_found'], 404);
         }
         header('Cache-Control: no-store');
         header('X-Frame-Options: DENY');
         header('X-Robots-Tag: noindex, nofollow');
         header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+        $lock = self::readLock();
+        if (!$lock) {
+            self::page('Файл установки повреждён', self::alert('Файл postmap-private/install.lock повреждён или не читается. '
+                . 'Удалите postmap-private/install.lock в File Manager и распакуйте архив заново (с заменой файлов), потом откройте эту страницу ещё раз.')
+                . '<p class="small">The file postmap-private/install.lock is damaged or unreadable: delete it in File Manager and extract the zip again.</p>', 500);
+        }
         try {
             self::route($lock);
         } catch (\Throwable $e) {
@@ -92,6 +99,9 @@ final class Installer
         $csrfOk = self::csrf($post);
         $phase = is_file(self::envFile()) ? 'account' : 'config';
 
+        if ($post && !self::secureEnough()) {
+            self::page('Нужен https', self::alert(self::HTTPS_MSG), 403);
+        }
         if ($phase === 'account' && self::userExists()) {
             self::finish(); // пользователь уже создан, осталось убрать install.lock
         }
@@ -147,22 +157,33 @@ final class Installer
         return hash_pbkdf2('sha256', self::normCode($code), (string)hex2bin($saltHex), $iter, 64);
     }
 
-    /** true — код верный; 'blocked' — слишком много ошибок; false — неверный. */
+    /**
+     * true — код верный; 'blocked' — слишком много ошибок; 'empty' — код не введён (не считается); false — неверный.
+     * Ошибки считаются по адресу (10 в час) и всего (50 в час), чтобы чужие попытки не заблокировали владельца сразу.
+     */
     private static function checkCode(array $lock, string $code): bool|string
     {
+        if (self::normCode($code) === '') return 'empty';
         $fh = fopen(self::attemptsFile(), 'c+');
         if (!$fh) throw new \RuntimeException('cannot open attempts file');
         flock($fh, LOCK_EX); // параллельные запросы не обойдут лимит
         try {
-            $list = json_decode((string)stream_get_contents($fh), true);
-            $list = array_values(array_filter(is_array($list) ? $list : [], fn($t) => is_int($t) && $t > time() - 3600));
-            if (count($list) >= self::MAX_FAILS_PER_HOUR) return 'blocked';
-            $ok = $code !== '' && hash_equals((string)$lock['hash'], self::codeHash($code, (string)$lock['salt'], (int)($lock['iter'] ?? 210000)));
+            $data = json_decode((string)stream_get_contents($fh), true);
+            $byIp = [];
+            foreach (is_array($data) ? $data : [] as $ip => $times) {
+                if (!is_string($ip) || !is_array($times)) continue;
+                $t = array_values(array_filter($times, fn($x) => is_int($x) && $x > time() - 3600));
+                if ($t) $byIp[$ip] = $t;
+            }
+            $ip = Http::clientIp();
+            $total = array_sum(array_map('count', $byIp));
+            if (count($byIp[$ip] ?? []) >= self::MAX_FAILS_PER_IP || $total >= self::MAX_FAILS_TOTAL) return 'blocked';
+            $ok = hash_equals((string)$lock['hash'], self::codeHash($code, (string)$lock['salt'], (int)($lock['iter'] ?? 210000)));
             if (!$ok) {
-                $list[] = time();
+                $byIp[$ip][] = time();
                 ftruncate($fh, 0);
                 rewind($fh);
-                fwrite($fh, json_encode($list));
+                fwrite($fh, json_encode($byIp));
                 usleep(300000);
             }
             return $ok;
@@ -174,12 +195,27 @@ final class Installer
 
     private static function codeError(bool|string $r): string
     {
-        return $r === 'blocked'
-            ? 'Слишком много неверных кодов. Подождите час и попробуйте снова.'
-            : 'Неверный код установки. Он есть у того, кто готовил архив (вида ABCD-EFGH-JKLM-NPQR).';
+        return match ($r) {
+            'blocked' => 'Слишком много неверных кодов — ввод кода заблокирован на час. Снять блокировку сразу: в DirectAdmin → File Manager '
+                . 'удалите файл postmap-private/install-attempts.json и обновите эту страницу. '
+                . '/ Too many wrong codes. To unblock now, delete postmap-private/install-attempts.json in File Manager and reload this page.',
+            'empty' => 'Введите код установки.',
+            default => 'Неверный код установки. Он есть у того, кто готовил архив (вида ABCD-EFGH-JKLM-NPQR).',
+        };
     }
 
     // ---------- проверка хостинга ----------
+
+    private const HTTPS_MSG = 'Страница открыта по незащищённому адресу http://. Пароли так отправлять нельзя. '
+        . 'Откройте https://… (тот же адрес, но с https в начале) и заполните форму там.';
+
+    /** POST с паролями — только по https (исключение: проверка на своём компьютере). */
+    private static function secureEnough(): bool
+    {
+        if (self::https()) return true;
+        $host = strtolower(preg_replace('/:\d+$/', '', (string)($_SERVER['HTTP_HOST'] ?? '')));
+        return in_array($host, ['localhost', '127.0.0.1', '[::1]'], true);
+    }
 
     private static function https(): bool
     {
@@ -237,10 +273,12 @@ final class Installer
 
     // ---------- шаг 1: база и ключ ----------
 
-    private static function configPage(array $errors = [], array $old = []): never
+    /** $full — код уже принят: показываем всю проверку; иначе только то, что надо исправить. */
+    private static function configPage(array $errors = [], array $old = [], bool $full = false): never
     {
         $rows = '';
         foreach (self::checks() as [$name, $st, $val, $note]) {
+            if (!$full && $st === 'ok') continue;
             $mark = ['ok' => '✓', 'warn' => '!', 'bad' => '✕'][$st];
             $rows .= '<tr class="' . $st . '"><td><span class="dot">' . $mark . '</span>' . self::h($name) . '</td><td>' . self::h($val) . '</td></tr>';
             if ($note !== '') $rows .= '<tr class="note ' . $st . '"><td colspan="2">' . self::h($note) . '</td></tr>';
@@ -249,7 +287,10 @@ final class Installer
         $v = fn(string $k, string $d = '') => self::h((string)($old[$k] ?? $d));
         $body = '<h1>Установка PostMap</h1><p class="lead">Шаг 1 из 2 — проверка хостинга, база данных и ключ ИИ.</p>'
             . self::errors($errors)
-            . '<section class="card"><h2>Проверка хостинга</h2><table class="checks">' . $rows . '</table>'
+            . (self::secureEnough() ? '' : self::alert(self::HTTPS_MSG))
+            . '<section class="card"><h2>Проверка хостинга</h2>'
+            . ($rows !== '' ? '<table class="checks">' . $rows . '</table>' : '<p class="small">Всё нужное на месте.</p>')
+            . ($full ? '' : '<p class="small">Подробная проверка появится после ввода кода установки.</p>')
             . ($blocking ? self::alert('Сначала исправьте красные пункты, потом обновите эту страницу.') : '')
             . '</section>'
             . '<form method="post" class="card" autocomplete="off">' . self::csrfField()
@@ -257,8 +298,8 @@ final class Installer
             . self::field('code', 'Код установки', '', 'text', 'Вида ABCD-EFGH-JKLM-NPQR. Его вам дали вместе с архивом.', 'autocapitalize="characters" spellcheck="false"')
             . '<h2>База данных MySQL</h2><p class="small">Из DirectAdmin → MySQL Management.</p>'
             . self::field('db_host', 'Сервер базы', $v('db_host', 'localhost'))
-            . self::field('db_name', 'Имя базы', $v('db_name', 'u117652p136452_postmap'), 'text', '', 'spellcheck="false" autocapitalize="off"')
-            . self::field('db_user', 'Пользователь базы', $v('db_user', 'u117652p136452_postmap'), 'text', '', 'spellcheck="false" autocapitalize="off"')
+            . self::field('db_name', 'Имя базы', $v('db_name'), 'text', 'Полное имя, вместе с приставкой.', 'placeholder="u12345p678_postmap" spellcheck="false" autocapitalize="off"')
+            . self::field('db_user', 'Пользователь базы', $v('db_user'), 'text', '', 'placeholder="u12345p678_postmap" spellcheck="false" autocapitalize="off"')
             . self::field('db_pass', 'Пароль базы', '', 'password', 'Тот, что вы задали при создании базы.', 'autocomplete="new-password"')
             . '<h2>Google Gemini</h2>'
             . self::field('gemini_key', 'Ключ API Gemini', '', 'password', 'Из aistudio.google.com/apikey. Начинается с AIza… Модель выберется автоматически.', 'autocomplete="off" spellcheck="false" autocapitalize="off"')
@@ -278,7 +319,8 @@ final class Installer
 
         $r = self::checkCode($lock, $code);
         if ($r !== true) self::configPage([self::codeError($r)], $old);
-        if (self::checksBlocking()) self::configPage(['Сначала исправьте красные пункты в проверке хостинга.'], $old);
+        $page = fn(array $e) => self::configPage($e, $old, true); // код принят — дальше показываем всю проверку
+        if (self::checksBlocking()) $page(['Сначала исправьте красные пункты в проверке хостинга.']);
 
         $errors = [];
         if ($old['db_host'] === '' || !preg_match('/^[A-Za-z0-9._:-]+$/', $old['db_host'])) $errors[] = 'Сервер базы: обычно просто localhost.';
@@ -287,18 +329,18 @@ final class Installer
         if ($dbPass === '') $errors[] = 'Укажите пароль базы.';
         if ($key === '') $errors[] = 'Укажите ключ Gemini.';
         foreach ([$dbPass, $key, $old['db_user']] as $s) if (preg_match('/[\r\n\0]/', $s)) $errors[] = 'В полях не должно быть переводов строки.';
-        if ($errors) self::configPage(array_unique($errors), $old);
+        if ($errors) $page(array_unique($errors));
 
         // 1) база
         [$host, $port] = str_contains($old['db_host'], ':') ? explode(':', $old['db_host'], 2) + [1 => '3306'] : [$old['db_host'], '3306'];
         $dbErr = self::testDb($host, (int)$port, $old['db_name'], $old['db_user'], $dbPass);
-        if ($dbErr) self::configPage([$dbErr], $old);
+        if ($dbErr) $page([$dbErr]);
 
         // 2) ИИ: список моделей → выбор → пробный вопрос
         [$models, $gErr] = self::listFlashModels($key);
-        if ($gErr) self::configPage([$gErr], $old);
+        if ($gErr) $page([$gErr]);
         [$model, $gErr] = self::firstWorkingModel($key, $models);
-        if ($gErr) self::configPage([$gErr], $old);
+        if ($gErr) $page([$gErr]);
 
         // 3) настройки в память → таблицы → только потом файл .env (если таблицы не создались, .env не появится)
         $vals = [
@@ -308,20 +350,43 @@ final class Installer
             'MAX_UPLOAD_MB' => '20', 'MAX_LETTER_MB' => '25', 'TOKEN_DAYS' => '90',
             'ALLOWED_ORIGINS' => '', 'STORAGE_PATH' => '', 'APP_DEBUG' => '0', 'INSTALLED' => '1',
         ];
-        foreach ($vals as $k => $val) Env::set($k, $val);
-        Db::pdo(); // создаёт все таблицы (миграции)
-        self::writeEnv($vals);
-
-        // 4) пропуск на шаг 2 (чтобы не вводить код ещё раз)
+        // Два одновременных «Сохранить» не должны писать .env вдвоём: всё ниже — под замком
         $session = bin2hex(random_bytes(32));
-        $lock['session'] = hash('sha256', $session);
-        $lock['session_exp'] = time() + self::SESSION_TTL;
-        $lock['models'] = $models;
-        $lock['model'] = $model;
-        self::writeLock($lock);
+        $lock = self::exclusive(function () use ($vals, $models, $model, $session) {
+            $lock = self::readLock();
+            if (!$lock || is_file(self::envFile())) return null; // другой запрос уже сохранил настройки
+            foreach ($vals as $k => $val) Env::set($k, $val);
+            Db::pdo(); // создаёт все таблицы (миграции)
+            self::writeEnv($vals);
+            // 4) пропуск на шаг 2 (чтобы не вводить код ещё раз)
+            $lock['session'] = hash('sha256', $session);
+            $lock['session_exp'] = time() + self::SESSION_TTL;
+            $lock['models'] = $models;
+            $lock['model'] = $model;
+            self::writeLock($lock);
+            return $lock;
+        });
+        if ($lock === null) {
+            Env::load(self::envFile());
+            self::accountPage(self::readLock() ?? [], ['Настройки уже сохранены (форма была отправлена дважды). Продолжите здесь.']);
+        }
         self::setCookie('pm_inst', $session, self::SESSION_TTL);
         $_COOKIE['pm_inst'] = $session;
         self::accountPage($lock);
+    }
+
+    /** Выполняет $fn под замком (файл install.mutex): параллельные запросы установщика идут по очереди. */
+    private static function exclusive(callable $fn): mixed
+    {
+        $fh = fopen(self::mutexFile(), 'c');
+        if (!$fh) throw new \RuntimeException('cannot open install.mutex');
+        flock($fh, LOCK_EX);
+        try {
+            return $fn();
+        } finally {
+            flock($fh, LOCK_UN);
+            fclose($fh);
+        }
     }
 
     private static function testDb(string $host, int $port, string $name, string $user, string $pass): ?string
@@ -336,7 +401,7 @@ final class Installer
             return match ($code) {
                 1045 => 'База данных: неверный пользователь или пароль. Проверьте пароль базы (его можно сменить в DirectAdmin → MySQL Management).',
                 1044 => 'База данных: у этого пользователя нет доступа к этой базе. В DirectAdmin → MySQL Management добавьте пользователя к базе.',
-                1049 => 'База данных: базы с таким именем нет. Проверьте имя (вместе с приставкой вида u117652p136452_).',
+                1049 => 'База данных: базы с таким именем нет. Проверьте имя (вместе с приставкой вида u12345p678_).',
                 2002, 2003, 2005, 2006 => 'База данных: сервер «' . $host . '» не отвечает. На Vimexx обычно пишут localhost.',
                 default => "База данных: не удалось подключиться (код $code).",
             };
@@ -490,18 +555,19 @@ final class Installer
             $mopts .= '<option value="' . self::h($m) . '"' . ($m === $current ? ' selected' : '') . '>'
                 . self::h($m) . ($m === $current ? ' — выбрана автоматически, проверена' : '') . '</option>';
         }
+        $session = self::sessionOk($lock); // без пропуска (чужой браузер) — ни списка моделей, ни подробностей
         $body = '<h1>Установка PostMap</h1><p class="lead">Шаг 2 из 2 — ваш вход в приложение.</p>'
-            . '<div class="ok-box">База данных подключена, таблицы созданы, ИИ отвечает (модель <b>' . self::h($current) . '</b>).</div>'
+            . ($session ? '<div class="ok-box">База данных подключена, таблицы созданы, ИИ отвечает (модель <b>' . self::h($current) . '</b>).</div>' : '')
             . self::errors($errors)
             . '<form method="post" class="card" autocomplete="off">' . self::csrfField()
-            . (self::sessionOk($lock) ? '' : self::field('code', 'Код установки', '', 'text', 'Страница открыта заново — введите код установки ещё раз.', 'autocapitalize="characters" spellcheck="false"'))
+            . ($session ? '' : self::field('code', 'Код установки', '', 'text', 'Страница открыта заново — введите код установки ещё раз.', 'autocapitalize="characters" spellcheck="false"'))
             . self::field('name', 'Ваше имя', self::h((string)($old['name'] ?? '')), 'text', 'Как приложение будет к вам обращаться.', 'maxlength="100" autocomplete="name"')
             . '<label for="lang">Язык приложения</label><select id="lang" name="lang">' . $opts . '</select>'
             . self::field('password', 'Пароль для входа', '', 'password', 'Не меньше 8 символов. Его будете вводить на телефоне.', 'minlength="8" autocomplete="new-password"')
             . self::field('password2', 'Пароль ещё раз', '', 'password', '', 'minlength="8" autocomplete="new-password"')
-            . '<details><summary>Модель ИИ (можно не трогать)</summary>'
-            . '<label for="model">Модель Gemini</label><select id="model" name="model">' . $mopts . '</select>'
-            . '<p class="small">Если выберете другую, сервер сначала проверит, что она отвечает.</p></details>'
+            . ($session ? '<details><summary>Модель ИИ (можно не трогать)</summary>'
+                . '<label for="model">Модель Gemini</label><select id="model" name="model">' . $mopts . '</select>'
+                . '<p class="small">Если выберете другую, сервер сначала проверит, что она отвечает.</p></details>' : '')
             . '<button type="submit">Создать вход и закончить</button></form>';
         self::page('Установка PostMap — вход', $body, $errors ? 422 : 200);
     }
@@ -510,7 +576,8 @@ final class Installer
     {
         $str = fn(string $k, int $max) => is_string($_POST[$k] ?? null) ? mb_substr($_POST[$k], 0, $max) : '';
         $old = ['name' => trim($str('name', 100)), 'lang' => $str('lang', 5)];
-        if (!self::sessionOk($lock)) {
+        $session = self::sessionOk($lock);
+        if (!$session) {
             $r = self::checkCode($lock, trim($str('code', 64)));
             if ($r !== true) self::accountPage($lock, [self::codeError($r)], $old);
         }
@@ -524,19 +591,24 @@ final class Installer
         if ($errors) self::accountPage($lock, $errors, $old);
 
         // другая модель ИИ — только из найденного списка и только если отвечает
-        $model = $str('model', 100);
+        $model = $session ? $str('model', 100) : '';
         $models = (array)($lock['models'] ?? []);
         if ($model !== '' && $model !== Env::get('GEMINI_MODEL') && in_array($model, $models, true)) {
             [$ok, $err] = self::testModel(Env::get('GEMINI_API_KEY'), $model);
             if (!$ok) self::accountPage($lock, ["Модель $model не ответила: $err Оставьте модель по умолчанию."], $old);
-            $env = (string)file_get_contents(self::envFile());
-            $env = preg_replace('/^GEMINI_MODEL=.*$/m', 'GEMINI_MODEL=' . Env::encode($model), $env, 1);
-            self::writeFileAtomic(self::envFile(), $env);
+            self::exclusive(function () use ($model) {
+                $env = (string)file_get_contents(self::envFile());
+                $env = preg_replace('/^GEMINI_MODEL=.*$/m', 'GEMINI_MODEL=' . Env::encode($model), $env, 1);
+                self::writeFileAtomic(self::envFile(), $env);
+            });
             Env::set('GEMINI_MODEL', $model);
         }
 
-        if (self::userExists()) self::finish();
-        Auth::createFirstUser($old['name'], $p1, $old['lang']);
+        // Под замком: проверка «пользователя ещё нет» и создание идут одним шагом (два нажатия = один пользователь)
+        self::exclusive(function () use ($old, $p1) {
+            if (!is_file(self::lockFile()) || self::userExists()) return;
+            Auth::createFirstUser($old['name'], $p1, $old['lang']);
+        });
         self::finish();
     }
 
@@ -544,6 +616,7 @@ final class Installer
     {
         @unlink(self::lockFile());
         @unlink(self::attemptsFile());
+        @unlink(self::mutexFile());
         if (is_file(self::lockFile())) {
             self::page('Почти готово', self::alert('Не удалось удалить файл postmap-private/install.lock. Удалите его вручную в File Manager — '
                 . 'пока он есть, страница установки открыта.'), 500);

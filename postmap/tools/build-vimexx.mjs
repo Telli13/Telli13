@@ -57,6 +57,9 @@ upload_max_filesize = 20M
 post_max_size = 30M
 memory_limit = 256M
 max_execution_time = 180
+; Ошибки PHP — только в журнал, не на страницу
+display_errors = Off
+log_errors = On
 `);
 
 // 2) Закрытая часть

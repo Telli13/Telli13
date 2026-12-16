@@ -32,11 +32,24 @@ final class Auth
     {
         if (mb_strlen($password) < 8) throw new ApiError(422, 'password_too_short');
         $lang = I18n::valid($lang) ? $lang : I18n::DEFAULT;
-        $uid = Db::insert(
-            'INSERT INTO users (name, password_hash, lang) VALUES (?, ?, ?)',
-            [mb_substr(trim($name), 0, 100), password_hash($password, PASSWORD_DEFAULT), $lang]
-        );
-        Folders::createDefaults($uid);
+        $hash = password_hash($password, PASSWORD_DEFAULT);
+        $pdo = Db::pdo();
+        // Два одновременных запроса не должны создать двух «первых» пользователей (тогда вход только по паролю сломается)
+        if ((int)$pdo->query("SELECT GET_LOCK('pm_first_user', 10)")->fetchColumn() !== 1) throw new ApiError(503, 'busy');
+        try {
+            if (!self::setupNeeded()) throw new ApiError(403, 'already_set_up');
+            $pdo->beginTransaction(); // пользователь и его папки — вместе или никак
+            try {
+                $uid = Db::insert('INSERT INTO users (name, password_hash, lang) VALUES (?, ?, ?)', [mb_substr(trim($name), 0, 100), $hash, $lang]);
+                Folders::createDefaults($uid);
+                $pdo->commit();
+            } catch (\Throwable $e) {
+                $pdo->rollBack();
+                throw $e;
+            }
+        } finally {
+            $pdo->query("SELECT RELEASE_LOCK('pm_first_user')");
+        }
         return $uid;
     }
 
