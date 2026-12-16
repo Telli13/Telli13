@@ -354,3 +354,8 @@ body:has(.actionbar) .toast { bottom: calc(var(--tabbar-h) + 84px + var(--safe-b
   .tabbar a span { font-size: clamp(10px, 2.8vw, 12px); }
   .actionbar .btn { font-size: 14px; padding-inline: 6px; }
 }
+
+/* Демо-версия: маленькая метка «DEMO» (в настоящем приложении не показывается) */
+.demobadge { align-self: flex-start; margin-top: 4px; padding: 3px 8px; border-radius: 999px; font: 700 11px/1.4 var(--sans, system-ui);
+  letter-spacing: .08em; color: var(--warn, #B7791F); border: 1px solid currentColor; opacity: .85; white-space: nowrap; }
+.demo-panel { border: 1px dashed var(--line, #d8d1c4); margin-bottom: 14px; }

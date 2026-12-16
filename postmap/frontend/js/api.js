@@ -1,6 +1,15 @@
 // Связь с сервером. Адрес API задаётся в config.js.
 const BASE = (window.POSTMAP_CONFIG?.apiBase || 'api').replace(/\/$/, '');
 
+// Демо-версия (config.js: demo: true): «сервер» работает в браузере (demo-api.js), вход — автоматически.
+export const DEMO = window.POSTMAP_CONFIG?.demo === true;
+let demoFetch = null;
+async function send(url, opts) {
+  if (!DEMO) return fetch(url, opts);
+  demoFetch ??= (await import('./demo-api.js')).demoFetch;
+  return demoFetch(url, opts);
+}
+
 export class ApiError extends Error {
   constructor(code, status) { super(code); this.code = code; this.status = status; }
 }
@@ -9,6 +18,8 @@ export const auth = {
   get token() { return localStorage.getItem('pm_token'); },
   set token(v) { v ? localStorage.setItem('pm_token', v) : localStorage.removeItem('pm_token'); },
 };
+
+if (DEMO && !auth.token) auth.token = 'demo';
 
 let onUnauthorized = () => {};
 export function setUnauthorizedHandler(fn) { onUnauthorized = fn; }
@@ -21,7 +32,7 @@ async function request(method, path, body, { raw = false } = {}) {
   else if (body !== undefined) { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
   let res;
   try {
-    res = await fetch(`${BASE}${path}`, { method, headers, body: payload });
+    res = await send(`${BASE}${path}`, { method, headers, body: payload });
   } catch {
     throw new ApiError('network', 0);
   }

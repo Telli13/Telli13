@@ -195,5 +195,8 @@
   "letter.writtenIn": "List w języku: {language}",
   "letter.translate": "Przetłumacz wyjaśnienie na {language}",
   "letter.translating": "Tłumaczę wyjaśnienie…",
-  "err.nothing_to_translate": "Nie ma tu nic do przetłumaczenia."
+  "err.nothing_to_translate": "Nie ma tu nic do przetłumaczenia.",
+  "demo.hint": "To jest wersja demo z przykładowymi listami. Wszystko zostaje tylko w tej przeglądarce na Twoim telefonie; AI jest symulowana.",
+  "demo.reset": "Zacznij demo od nowa",
+  "demo.resetConfirm": "Usunąć wszystkie zmiany i przesłane zdjęcia w demo i przywrócić przykładowe listy?"
 }

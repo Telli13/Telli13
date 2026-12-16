@@ -193,5 +193,8 @@
   "letter.writtenIn": "Letter in {language}",
   "letter.translate": "Translate explanation into {language}",
   "letter.translating": "Translating the explanation…",
-  "err.nothing_to_translate": "There is nothing to translate."
+  "err.nothing_to_translate": "There is nothing to translate.",
+  "demo.hint": "This is a demo with sample letters. Everything stays only in this browser on your phone; the AI is simulated.",
+  "demo.reset": "Start the demo over",
+  "demo.resetConfirm": "Erase all changes and uploaded photos in the demo and restore the sample letters?"
 }

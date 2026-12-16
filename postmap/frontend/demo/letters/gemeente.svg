@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="595" height="842" viewBox="0 0 595 842" font-family="Helvetica, Arial, sans-serif" fill="#2b2b2b">
+<rect width="595" height="842" fill="#fffdf8"/>
+<g transform="translate(455 14)"><rect width="126" height="18" rx="3" fill="none" stroke="#b9b2a5"/><text x="63" y="12.5" font-size="8.5" text-anchor="middle" fill="#9a9284" letter-spacing="1">VOORBEELD · DEMO</text></g>
+<text x="48" y="62" font-size="21" font-weight="700" font-family="Georgia, serif">Gemeente Voorbeeldstad</text>
+<text x="48" y="80" font-size="9" fill="#6d675d">Burgerzaken · Postbus 0000, 0000 AE Voorbeeldstad</text>
+<line x1="48" y1="96" x2="547" y2="96" stroke="#d8d1c4"/>
+<text x="48" y="170" font-size="11">Dhr. J. Jansen</text>
+<text x="48" y="185" font-size="11">Voorbeeldstraat 12</text>
+<text x="48" y="200" font-size="11">0000 AB Voorbeeldstad</text>
+<text x="547" y="237" font-size="10.5" text-anchor="end" fill="#555">Voorbeeldstad, {{D:-3}}</text>
+<text x="48" y="267" font-size="13" font-weight="700">Bevestiging van uw afspraak: paspoort aanvragen</text>
+<text x="48" y="293" font-size="10.5">Beste meneer Jansen,</text>
+<text x="48" y="316" font-size="10.5">U heeft een afspraak gemaakt om een paspoort aan te vragen.</text>
+<text x="48" y="339" font-size="10.5">Datum: {{D:+5}}</text>
+<text x="48" y="362" font-size="10.5">Tijd: 10.30 – 10.45 uur</text>
+<text x="48" y="385" font-size="10.5">Plaats: Stadsloket Centrum, Raadhuisplein 1, Voorbeeldstad</text>
+<text x="48" y="408" font-size="10.5">Neem mee: uw huidige paspoort of identiteitskaart en één goedgekeurde pasfoto. U betaalt bij</text>
+<text x="48" y="423" font-size="10.5">de balie met pin.</text>
+<text x="48" y="446" font-size="10.5">Kunt u niet komen? Zeg uw afspraak dan op tijd af.</text>
+<rect x="48" y="460" width="499" height="28" fill="#f4efe4"/>
+<text x="60" y="476" font-size="10.5" font-weight="700">Kosten paspoort</text><text x="535" y="476" font-size="10.5" text-anchor="end" font-weight="700">€ 84,30</text>
+<line x1="48" y1="784" x2="547" y2="784" stroke="#d8d1c4"/>
+<text x="48" y="800" font-size="8" fill="#8a8377">VOORBEELD voor de demo van PostMap — geen echte brief.</text>
+</svg>

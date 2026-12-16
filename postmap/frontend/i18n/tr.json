@@ -193,5 +193,8 @@
   "letter.writtenIn": "Mektubun dili: {language}",
   "letter.translate": "Açıklamayı çevir: {language}",
   "letter.translating": "Açıklama çevriliyor…",
-  "err.nothing_to_translate": "Çevrilecek bir şey yok."
+  "err.nothing_to_translate": "Çevrilecek bir şey yok.",
+  "demo.hint": "Bu, örnek mektuplarla bir demo. Her şey yalnızca telefonundaki bu tarayıcıda kalır; yapay zekâ taklit edilir.",
+  "demo.reset": "Demoyu baştan başlat",
+  "demo.resetConfirm": "Demodaki tüm değişiklikler ve yüklenen fotoğraflar silinsin ve örnek mektuplar geri yüklensin mi?"
 }

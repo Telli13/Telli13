@@ -193,5 +193,8 @@
   "letter.writtenIn": "Brief in het {language}",
   "letter.translate": "Uitleg vertalen naar {language}",
   "letter.translating": "Uitleg wordt vertaald…",
-  "err.nothing_to_translate": "Er is niets om te vertalen."
+  "err.nothing_to_translate": "Er is niets om te vertalen.",
+  "demo.hint": "Dit is een demo met voorbeeldbrieven. Alles blijft alleen in deze browser op je telefoon; de AI is nagebootst.",
+  "demo.reset": "Demo opnieuw beginnen",
+  "demo.resetConfirm": "Alle wijzigingen en geüploade foto's in de demo wissen en de voorbeeldbrieven terugzetten?"
 }

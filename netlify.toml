@@ -1,0 +1,8 @@
+# Netlify: публикуется только ДЕМО-версия PostMap (всё работает в браузере, без PHP и базы).
+# Netlify пересобирает её сам после каждого push в подключённую ветку.
+[build]
+  command = "node postmap/tools/build-demo.mjs"
+  publish = "postmap/dist-demo"
+
+[build.environment]
+  NODE_VERSION = "20"

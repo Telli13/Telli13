@@ -1,5 +1,5 @@
 // PostMap — главный файл интерфейса: экраны, навигация, папки, письма.
-import { api, auth, ApiError, setUnauthorizedHandler, clearFileCache } from './api.js';
+import { api, auth, ApiError, setUnauthorizedHandler, clearFileCache, DEMO } from './api.js';
 import { t, loadLang, LANGS, lang, fmtDate, fmtMoney, DEFAULT_LANG, isRtl, langName } from './i18n.js';
 import { icon, FOLDER_ICONS, FOLDER_COLORS } from './icons.js';
 import { googleCalendarUrl, downloadIcs } from './calendar.js';
@@ -245,7 +245,8 @@ const views = {
     const next = upcoming.filter((u) => u.date >= today).slice(0, 3);
     const name = state.user?.name ? t('home.hello', { name: state.user.name }) : t('app.name');
     $view.innerHTML = `
-      ${topbar(name, { sub: fmtDate(today, { weekday: 'long', day: 'numeric', month: 'long' }) })}
+      ${topbar(name, { sub: fmtDate(today, { weekday: 'long', day: 'numeric', month: 'long' }),
+        right: DEMO ? `<span class="demobadge" title="${esc(t('demo.hint'))}">DEMO</span>` : '' })}
       <a class="searchbox" href="#/search">${icon('search', 20)}<span>${esc(t('home.search'))}</span></a>
       ${review.length ? `<h2 class="section">${esc(t('home.review'))} · ${review.length}</h2>${review.map((l) => askBlock(l, { compact: true })).join('')}` : ''}
       ${errors.length ? `<h2 class="section">${esc(t('home.errors'))}</h2><div class="list">${errors.map(letterCard).join('')}</div>` : ''}
@@ -431,6 +432,8 @@ const views = {
     await loadFolders();
     const rules = await api.get('/rules');
     $view.innerHTML = `${topbar(t('settings.title'))}
+      ${DEMO ? `<div class="panel demo-panel" style="padding:14px 16px"><p class="small" style="margin:0"><b>DEMO</b> · ${esc(t('demo.hint'))}</p>
+        <button class="btn light block" style="margin-top:12px" id="demo-reset">${icon('refresh', 18)} ${esc(t('demo.reset'))}</button></div>` : ''}
       <div class="panel" style="padding:16px"><div class="form">
         <div class="field"><label>${icon('globe', 16)} ${esc(t('settings.language'))}</label>
           <select id="lang">${Object.entries(LANGS).map(([k, v]) => `<option value="${k}" ${k === lang ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
@@ -496,6 +499,10 @@ const views = {
       if (!confirm(t('settings.logoutAllConfirm'))) return;
       try { await api.post('/logout-all'); signOut(); } catch (e) { toastError(e); }
     };
+    $view.querySelector('#demo-reset')?.addEventListener('click', async () => {
+      if (!confirm(t('demo.resetConfirm'))) return;
+      try { await api.post('/demo/reset'); clearFileCache(); location.replace(location.pathname + '#/'); location.reload(); } catch (e) { toastError(e); }
+    });
     const inst = $view.querySelector('#install');
     if (window.__installPrompt) { inst.hidden = false; inst.onclick = () => window.__installPrompt.prompt(); }
   },
@@ -762,7 +769,7 @@ function signOut() {
   auth.token = null;
   state.user = null;
   clearFileCache();
-  history.replaceState(null, '', location.pathname + '#/login');
+  history.replaceState(null, '', location.pathname + (DEMO ? '#/' : '#/login')); // в демо вход автоматический
   location.reload();
 }
 

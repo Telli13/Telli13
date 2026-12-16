@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="595" height="842" viewBox="0 0 595 842" font-family="Helvetica, Arial, sans-serif" fill="#2b2b2b">
+<rect width="595" height="842" fill="#fffdf8"/>
+<g transform="translate(455 14)"><rect width="126" height="18" rx="3" fill="none" stroke="#b9b2a5"/><text x="63" y="12.5" font-size="8.5" text-anchor="middle" fill="#9a9284" letter-spacing="1">VOORBEELD · DEMO</text></g>
+<text x="48" y="62" font-size="21" font-weight="700" font-family="Georgia, serif">TechWinkel Online</text>
+<text x="48" y="80" font-size="9" fill="#6d675d">Klantenservice · Postbus 0000, 0000 AC Voorbeeldstad</text>
+<line x1="48" y1="96" x2="547" y2="96" stroke="#d8d1c4"/>
+<text x="48" y="170" font-size="11">Dhr. J. Jansen</text>
+<text x="48" y="185" font-size="11">Voorbeeldstraat 12</text>
+<text x="48" y="200" font-size="11">0000 AB Voorbeeldstad</text>
+<text x="547" y="237" font-size="10.5" text-anchor="end" fill="#555">Datum: {{D:-12}}</text>
+<text x="48" y="267" font-size="13" font-weight="700">Factuur en garantiebewijs — bestelling 9876543</text>
+<text x="48" y="293" font-size="10.5">Bedankt voor je bestelling!</text>
+<text x="48" y="316" font-size="10.5">Je hebt al online betaald. Bewaar deze factuur goed: het is ook je garantiebewijs. Je hebt 2</text>
+<text x="48" y="331" font-size="10.5">jaar garantie, tot en met {{D:+718}}.</text>
+<rect x="48" y="345" width="499" height="68" fill="#f4efe4"/>
+<text x="60" y="361" font-size="10.5">Wasmachine 8 kg, model WM-800</text><text x="535" y="361" font-size="10.5" text-anchor="end">€ 529,00</text>
+<text x="60" y="381" font-size="10.5">Bezorgen en aansluiten</text><text x="535" y="381" font-size="10.5" text-anchor="end">€ 20,00</text>
+<text x="60" y="401" font-size="10.5" font-weight="700">Totaal (betaald)</text><text x="535" y="401" font-size="10.5" text-anchor="end" font-weight="700">€ 549,00</text>
+<line x1="48" y1="784" x2="547" y2="784" stroke="#d8d1c4"/>
+<text x="48" y="800" font-size="8" fill="#8a8377">VOORBEELD voor de demo van PostMap — geen echte factuur.</text>
+</svg>
